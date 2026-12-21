@@ -8,15 +8,15 @@
 
 When three positions in a ten-factor product changed repeatedly, the first incremental product implementation took 6.347 µs per call, slightly longer than its predecessor. The next implementation cached the product of the seven stable positions. In a new paired comparison, latency fell from 6.539 to 2.609 µs. When changes spread across nine positions behind a zero, the same implementation recorded no reuse and ran more slowly in both series.
 
-This retrospective follows fourteen phases of AI-assisted work on RustLace, a Rust engine for exact and symbolic computation. It asks how a formal argument can change the next engineering decision. We trace three kinds of evidence through the session. A proof identifies information an evaluator can discard. A cost comparison states when discarding work should pay. A benchmark tests the resulting implementation under a particular distribution of changes. The most useful discrepancies identify a missing variable, such as the lifetime of a stable group of operands.
+This retrospective follows sixteen phases of AI-assisted work on RustLace, a Rust engine for exact and symbolic computation. It asks how a formal argument can change the next engineering decision. We trace three kinds of evidence through the session. A proof identifies information an evaluator can discard. A cost comparison states when discarding work should pay. A benchmark tests the resulting implementation under a particular distribution of changes. A final policy provably limits unsuccessful probes. None of the 17 product workloads ran faster than its immediate predecessor in both timing series. The case shows how a proof can guide a design even when measurements argue against adopting it.
 
 ### 1. The unit of study
 
-The unit of analysis is a decision between two ways to compute the same result. For each decision we reconstruct the available information, the operations it permits us to omit, the costs that remain and an input on which the proposed improvement could fail. The [experimental snapshot](https://github.com/jjackbauer/RustLace/tree/d09cd5c50740e4a07187743871801313f2a019d9) ends at Phase 14. The timings come from its archived comparisons. We performed no new timing runs for this paper.
+The unit of analysis is a decision between two ways to compute the same result. For each decision we reconstruct the available information, the operations it permits us to omit, the costs that remain and an input on which the proposed improvement could fail. The [experimental snapshot](https://github.com/jjackbauer/RustLace/tree/3dd7d81e11580c455d408f4a64f60e9920a1dd1b) ends at Phase 16. The timings come from its archived comparisons. We performed no new timing runs for this paper.
 
 The engineer set the sequence of questions, requested comparisons with prior versions and challenged the grounds for proposed optimizations. The AI assistant helped formulate conjectures, develop Lean proofs, implement Rust changes and interpret measurements. The early phases explored several designs. After graph execution, the engineer explicitly asked which recommendations had proofs. Subsequent requests paired a break-even argument with a native implementation and a comparison against the preceding phase.
 
-This sequence supplies evidence about specific design choices. It leaves open whether the same engineer could have found them as quickly without Lean. Section 7 proposes an experiment to measure that effect.
+We reconstruct the sequence from the engineer’s requests, revision history, proof modules and benchmark reports. Several commits contain proofs and code together. The record establishes the questions asked and the designs tested, but cannot date each insight within a commit. It leaves open whether the same engineer could have found them as quickly without Lean. Section 12 proposes an experiment to measure that effect.
 
 ---
 
@@ -114,7 +114,7 @@ With D = 2, M = 1 and H = 0, three changes among ten factors give a tie. The mea
 
 ### What must an evaluator remember?
 
-The engineer next asked for a stronger proof. The [extended classification](https://github.com/jjackbauer/RustLace/blob/d09cd5c50740e4a07187743871801313f2a019d9/proofs/incremental/product-information.md) fixes independently writable rational positions and allows up to k indexed writes of new values, including no writes. The evaluator has no access to the original vector. Let Z be its set of zero positions, z its size and R the product of its nonzero entries.
+The engineer next asked for a stronger proof. This step left the Rust code unchanged. The [extended classification](https://github.com/jjackbauer/RustLace/blob/d09cd5c50740e4a07187743871801313f2a019d9/proofs/incremental/product-information.md) fixes independently writable rational positions and allows up to k indexed writes of new values, including no writes. The evaluator has no access to the original vector. Let Z be its set of zero positions, z its size and R the product of its nonzero entries.
 
 | Initial condition | Distinctions required for all allowed writes |
 |---|---|
@@ -128,7 +128,7 @@ For example, (0, 2, 6) and (0, 3, 4) agree under every single write. Set the fir
 
 ## 6. Caching the stable part of a product
 
-### Phase 14. A different way to spend the same information
+### Phase 14. Can the stronger theorem make the evaluator faster?
 
 RustLace already holds current operands in registers. It can update the zero count, remember which positions changed and postpone arithmetic while a zero survives. For a group of a positions, the product outside the group stays valid until an outside position changes. Such a change invalidates the cofactor even when the visible answer remains zero. The [group proof](https://github.com/jjackbauer/RustLace/blob/d09cd5c50740e4a07187743871801313f2a019d9/proofs/incremental/GroupedProducts.lean) treats each affected occurrence separately.
 
@@ -158,7 +158,7 @@ Table 3. All thirteen [product streams](https://github.com/jjackbauer/RustLace/b
 
 ---
 
-## 7. What the experiment can establish
+## 7. When reuse stops working
 
 ### A further analysis of the traces
 
@@ -168,32 +168,143 @@ This split is descriptive and was selected after observing the data. Hit counts 
 
 ### Measurement and threats to validity
 
-The final comparison used Linux x86-64, an AMD EPYC 9V74 pinned to logical CPU 8, Rust 1.100.1 release, thin LTO and one code generation unit. In each of two series the harness rotated revisions over nine runs and doubled batches to at least 15 ms. It compared 13 sampled signatures per case. A separate trace compared all 257 calls on each product stream with fresh graph evaluation. These checks cover specific executions. They leave the correspondence between Rust and the Lean model open.
+The Phase 14 comparison used Linux x86-64, an AMD EPYC 9V74 pinned to logical CPU 8, Rust 1.100.1 release, thin LTO and one code generation unit. In each of two series the harness rotated revisions over nine runs and doubled batches to at least 15 ms. It compared 13 sampled signatures per case. A separate trace compared all 257 calls on each product stream with fresh graph evaluation. These checks cover specific executions. They leave the correspondence between Rust and the Lean model open.
 
 Main performs successive substitutions on a tree. Phases 13 and 14 use compiled plans with admission and compilation outside the timed loop. On the three-position stream, main gives a 59.73× ratio while the adjacent revision gives 2.51×. Only the latter comparison holds the compiled interface fixed. The mixed Engine stream also took 15.7% and 7.5% longer. Its cause remains unresolved.
 
-### A controlled follow-up
+### From a fixed group to a moving one
 
-Randomly assign independent sessions on matched tasks to benchmark feedback alone, Lean cost reasoning with timings withheld until submission, or both with iterative feedback. Fix the starting code, model, time and compute budgets. Require every arm to record predicted wins and losses before evaluation. Use hidden workloads, identical correctness checks and repeated runs on the same hosts. Score failures as baseline fallbacks, report engineering time and compare paired log speedups and prediction errors across tasks. This would test the value of the workflow itself.
+The request for Phase 15 asked for a proof of when adaptive grouping and cofactor caching pay, followed by implementation and comparisons with main and Phase 14. Rotation suggested two distinct explanations for a miss. The active positions might have moved permanently, or a previously useful pattern might return. Those cases justify different investments in stored state.
 
 ---
 
-## 8. Related work and conclusions
+## 8. Phase 15. Which past work is still valid?
+
+### A limit on fixed groups
+
+The [coverage theorem](https://github.com/jjackbauer/RustLace/blob/b461602fa30d11607ee52e36ff4ee74b9eeadef9/proofs/incremental/AdaptiveGroups.lean) asks when one outside product can stay fixed for every sequence of independently allowed writes. The active group must include every writable position. To see necessity, start with all ones and set an uncovered position to zero. The saved outside product is now wrong. Sufficiency follows from the stability result in Phase 14. This lower bound applies to a policy that fixes one cofactor. Correlated writes or a policy that revalidates old states change the problem.
+
+### Three choices in the Rust evaluator
+
+The [adaptive plan](https://github.com/jjackbauer/RustLace/blob/b461602fa30d11607ee52e36ff4ee74b9eeadef9/docs/adaptive-groups.md) can shrink a group after two visits to the same strict subset. Moving factors into the cofactor consumes the multiplications saved on that first narrow evaluation. Later repetitions can repay tracking. Conversely, after eligible misses on A, B, A the plan can widen to the union if the estimated saving over five calls warrants it. The forecast assumes two further cycles.
+
+A third choice restores an older cofactor. A recurring set of positions is insufficient evidence because the values elsewhere may have drifted. Rust compares the ordered outside values exactly before restoring a snapshot. Equal outside values suffice even though different values could give an equal product. The implementation permits up to 16 snapshots per product within a shared payload budget.
+
+### What the proof predicts
+
+Write B for arithmetic on a miss, aM for arithmetic on a hit, V for validation, H for extra work per miss and S for setup. For p hits and q misses, the fixed-cost model requires
+
+> S + qH < p(B − aM − V).
+
+With a positive per-hit margin, dividing the left side by that margin and rounding down gives the largest insufficient hit count. One additional hit suffices. Neither the number of future hits nor the cost of comparing exact rationals follows from the theorem.
+
+The [untimed traces](https://github.com/jjackbauer/RustLace/blob/b461602fa30d11607ee52e36ff4ee74b9eeadef9/docs/adaptive-groups.md) exposed the difference. Overlapping and disjoint pairs each recorded 1,021 cofactor hits in 1,024 updates and one regroup. Disjoint pairs improved by 1.28× and 1.44×. Overlapping pairs took 4–8% longer. Matching hit counts concealed different work inside a hit.
+
+---
+
+## 9. Phase 16. How much exploration is safe?
+
+### A failed prediction becomes a new question
+
+Rotation restored 1,004 saved cofactors in Phase 15. Drift restored none. In both streams the changing position moved, but only rotation restored the previous value. Drift took 7–13% longer than Phase 14. This suggested bounding how often the evaluator pays for an opportunity that never yields a restoration.
+
+The [bounded policy](https://github.com/jjackbauer/RustLace/blob/3dd7d81e11580c455d408f4a64f60e9920a1dd1b/docs/bounded-policy.md) allows 32 probes per product. A validated restoration preserves the allowance. Every other probe spends one, including useful widening or admission. A stale snapshot exhausts it immediately. Exhaustion frees history and skips 480 eligible opportunities before retrying. Ordinary covered hits and zero shortcuts do not advance this clock. A workload that becomes favorable just after exhaustion can therefore wait a long time for the next trial.
+
+### What is guaranteed for every prefix?
+
+In the [Lean model](https://github.com/jjackbauer/RustLace/blob/3dd7d81e11580c455d408f4a64f60e9920a1dd1b/proofs/incremental/BoundedPolicy.lean), U counts probes without a restoration, F counts skipped opportunities and R counts validated restorations. The proof starts with 480 reserve units, charges 15 per nonrestoring probe and credits one per skip. Restorations leave the reserve unchanged. Nonnegative remaining reserve gives 15U ≤ 480 + F. Adding U on both sides and dividing by 16 yields the tight integer bound
+
+> U ≤ 30 + floor((U + F) / 16).
+
+The burst matters. All of the first 32 probes can miss. In a separate Rust regression test, 1,024 updates produced 63 probes and 961 skips. The bound permits 94 probes on that trace length. Another test checked every prefix through 2,048 opportunities with repeated cache resets.
+
+### What would make the bound profitable?
+
+Let N = U + F + R. Suppose each opportunity costs at most G in routing, each nonrestoring probe costs at most P extra and each restoration saves at least D net of its lookup. A sufficient condition for a strict gain over the modeled baseline is
+
+> D R > G N + P (30 + floor((U + F) / 16)).
+
+On drift, R is zero. The inequality cannot certify a gain. The theorem limits exposure to one cost. Whether the new selector beats Phase 15 is a separate empirical question.
+
+---
+
+## 10. Two tests of adaptation
+
+| Product stream | 15 vs 14 A | 15 vs 14 B | 16 vs 15 A | 16 vs 15 B |
+|---|---:|---:|---:|---:|
+| one | 0.768 | 1.012 | 0.977 | 0.979 |
+| two | 0.716 | 0.998 | 0.938 | 1.014 |
+| tie | 0.902 | 1.040 | 0.962 | 1.004 |
+| dense | 0.999 | 0.970 | 0.953 | 1.046 |
+| fraction | 0.775 | 0.850 | 0.992 | 1.113 |
+| zero-held | 1.101 | 0.879 | 1.054 | 0.987 |
+| zero-cross | 1.194 | 0.891 | 0.980 | 1.199 |
+| zeros | 0.776 | 0.939 | 0.857 | 1.086 |
+| rotate | 1.496 | 1.539 | 0.968 | 1.330 |
+| hidden | 1.052 | 0.877 | 0.990 | 1.219 |
+| rare | 0.973 | 0.843 | 0.955 | 0.967 |
+| wave | 0.968 | 1.063 | 0.799 | 0.790 |
+| pairs | 0.967 | 0.979 | 0.807 | 1.091 |
+| overlap | 0.922 | 0.963 | 0.767 | 1.094 |
+| disjoint | 1.281 | 1.438 | 0.763 | 0.991 |
+| shrink | 2.102 | 2.197 | 0.922 | 1.088 |
+| drift | 0.887 | 0.933 | 0.932 | 0.947 |
+| Median | 0.968 | 0.970 | 0.953 | 1.046 |
+
+Table 4. Baseline median time divided by new median time for all 17 product streams in the [Phase 15](https://github.com/jjackbauer/RustLace/blob/b461602fa30d11607ee52e36ff4ee74b9eeadef9/docs/adaptive-groups.md) and [Phase 16](https://github.com/jjackbauer/RustLace/blob/3dd7d81e11580c455d408f4a64f60e9920a1dd1b/docs/bounded-policy.md) reports. A and B are separate series within each report. Values above one favor the new revision. Each pair used its own baseline measurements.
+
+### Where the policy lost time
+
+Only shrink, rotate and disjoint improved twice in Phase 15. Shrink went from four changing positions to one between periodic bursts. It gained 2.10× and 2.20×. Fraction took 18–29% longer. Across all 48 cases the two median ratios were 0.908 and 0.970. These medians give equal weight to every case.
+
+No product improved twice against Phase 15 in the next experiment. Drift took 7.2% and 5.6% longer, and wave took 25% and 27% longer. Across all 48 cases the medians were 0.936 and 1.022. The measured advantage over main includes earlier changes to compiled execution. The evidence does not support enabling the Phase 16 policy by default.
+
+Each series rotated nine runs per revision for Phase 15 and twelve for Phase 16 on the setup in Section 7. Each revision’s separate validation trace matched fresh evaluation on all 17,425 calls. Some Phase 16 jobs shared the host. The selector, singleton fast path and restriction of split products to disjoint masks changed together. These observations leave the cause of the slowdowns unresolved.
+
+---
+
+## 11. Related work and the scope of the claim
+
+### The closest precedent
+
+Ye, Ghai, Qin, Song and Kong’s [Agentic Verified Optimization of Real-World Software](https://arxiv.org/abs/2610.30188) (2026) combines AI agents, Lean proofs and measured speedups. The agents found faster proved rewrites for 156 of 189 reference programs. Across 17 migrated applications, 92 proved rewrites sped up 47 of 51 scenarios. The proof relates an optimized function to its Lean implementation. Differential tests connect migrated programs to the original code.
+
+This precedent rules out a broad priority claim for combining those instruments. RustLace asks a narrower question. How can a theorem about the state an evaluator must preserve or the costs it can avoid change the design of the next Rust experiment? Our proofs concern mathematical models. Tests and traces provide the evidence for the corresponding Rust paths. We have no end-to-end equivalence proof for those paths.
+
+Fang et al.’s [LLM-VeriOpt](https://samainsworth.github.io/LLM-VeriOpt-CGO2026.pdf) (CGO 2026) uses Alive2 verification feedback to train a model for compiler optimization. In this case study the engineer revised the next question during one development session. We did not train a model.
 
 ### Incremental computation
 
-Liu’s [Efficiency by Incrementalization](https://www3.cs.stonybrook.edu/~liu/papers/IncEff-HOSC00.pdf) (2000) describes deriving an update from prior results and inexpensive auxiliary information. Ley-Wild, Acar and Fluet’s [A Cost Semantics for Self-Adjusting Computation](https://home.ttic.edu/~pl/sa-sml/popl09.pdf) (POPL 2009) gives a formal account of change propagation using trace distance. Ahmad, Kennedy, Koch and Nikolic’s [DBToaster](https://arxiv.org/abs/1207.0137) (2012) chooses intermediate views for incremental maintenance and evaluates the resulting system. The cofactor decision shares the same economic question. How much maintenance can subsequent reuse repay?
+Liu’s [Efficiency by Incrementalization](https://www3.cs.stonybrook.edu/~liu/papers/IncEff-HOSC00.pdf) (2000) describes deriving an update from prior results and inexpensive auxiliary information. Ley-Wild, Acar and Fluet’s [A Cost Semantics for Self-Adjusting Computation](https://home.ttic.edu/~pl/sa-sml/popl09.pdf) (POPL 2009) gives a formal account of change propagation using trace distance. Ahmad, Kennedy, Koch and Nikolic’s [DBToaster](https://arxiv.org/abs/1207.0137) (2012) chooses intermediate views for incremental maintenance and evaluates the resulting system. Kara et al.’s [F-IVM](https://link.springer.com/article/10.1007/s00778-023-00817-w) (2024) exploits factorization to maintain aggregates under updates. The cofactor decision shares the same economic question. How much maintenance can subsequent reuse repay?
 
 ### Machine-checked algorithm design
 
 Lehre’s [Agentic Algorithm Design](https://arxiv.org/abs/2610.35595) (2026) uses Lean to filter agent proposals and prove expected runtime bounds without comparing candidate algorithms empirically. Tyurin, Pham, Khrulkov and Oseledets’ [LongTails](https://arxiv.org/abs/2611.13872) (2026) searches for improved oracle-complexity bounds. Both illustrate how a formal target can guide discovery. RustLace also asks whether native costs preserve the predicted ordering.
 
-Firsov’s [Order Maintenance in Worst-Case Constant Time, Verified](https://arxiv.org/abs/2610.38616) (2026) connects Lean proofs to counted machine instructions and separately examines a native implementation. Shyamsunder’s [Formal Performance and Compile Time Guarantees for Compiler Optimization Heuristics](https://arxiv.org/abs/2608.20137) (2026) uses Rocq to verify improvement and convergence under an inlining cost model. These precedents make the narrower contribution of this case clear. We document the successive changes to an existing evaluator and the negative measurements that constrain their interpretation. The 2026 works are cited in their arXiv versions.
+Firsov’s [Order Maintenance in Worst-Case Constant Time, Verified](https://arxiv.org/abs/2610.38616) (2026) connects Lean proofs to counted machine instructions and separately examines a native implementation. Shyamsunder’s [Formal Performance and Compile Time Guarantees for Compiler Optimization Heuristics](https://arxiv.org/abs/2608.20137) (2026) uses Rocq to verify improvement and convergence under an inlining cost model. The 2026 studies linked via arXiv are cited as preprints.
 
-### Reproduction and conclusion
+---
 
-Use the [proof guide](https://github.com/jjackbauer/RustLace/blob/d09cd5c50740e4a07187743871801313f2a019d9/proofs/incremental/README.md) with Lean 4.33.1 and the linked phase reports for their individual baselines. For Table 3, check out [Phase 14](https://github.com/jjackbauer/RustLace/tree/d09cd5c50740e4a07187743871801313f2a019d9) beside main at 4ddd4f5 in ../baseline and Phase 13 at 3a04c84 in ../phase13. From Phase 14 run the [benchmark driver](https://github.com/jjackbauer/RustLace/blob/d09cd5c50740e4a07187743871801313f2a019d9/tools/bench-symbolic.py) as follows.
+## 12. What the session establishes
+
+### Evidence for discovery
+
+The most informative intervention came after the engineer asked whether the graph optimizations rested on proof or speculation. The resulting model ruled out interaction width alone as a predictor of work. The request to strengthen the product proof then separated two interfaces. A write that supplies only a new value requires more retained information than one backed by registers containing the true old values. The next Rust design used those registers to defer arithmetic through zeros.
+
+The record also identifies where formalization stopped helping. The bounds priced validation and routing symbolically. The engineer still had to choose a history size, estimate future repetitions and measure real costs. Overlapping pairs challenged hit count as a predictor. Phase 16 challenged the use of a probe bound as evidence of elapsed-time improvement. The session documents a practical use of Lean for generating and testing design choices. It cannot establish how many of them an engineer would have found without it.
+
+### A test of the stronger claim
+
+Assign independent sessions on matched tasks to four groups. All receive the same benchmark feedback. The first uses ordinary AI-assisted engineering, the second adds explicit informal cost derivations, the third requires Lean correctness proofs, and the fourth requires both correctness and profitability proofs. Fix starting code, model, time and compute budgets. Record predictions before implementation and keep evaluation workloads hidden. Compare paired log speedups, regressions, prediction error and engineering time, treating failed submissions as baseline fallbacks. Comparing the second and fourth groups would test whether mechanization adds value beyond writing down the mathematics.
+
+### Reproduction
+
+Use the [proof guide](https://github.com/jjackbauer/RustLace/blob/3dd7d81e11580c455d408f4a64f60e9920a1dd1b/proofs/incremental/README.md) with Lean 4.33.1 and the linked phase reports for their individual baselines. For Table 3, check out [Phase 14](https://github.com/jjackbauer/RustLace/tree/d09cd5c50740e4a07187743871801313f2a019d9) beside main at 4ddd4f5 in ../baseline and Phase 13 at 3a04c84 in ../phase13. From Phase 14 run the [benchmark driver](https://github.com/jjackbauer/RustLace/blob/d09cd5c50740e4a07187743871801313f2a019d9/tools/bench-symbolic.py) as follows.
 
 > taskset -c 8 python tools/bench-symbolic.py --cache ../baseline ../phase13
 
-The strongest result of the session is a change in the engineering question. A zero makes the old product insufficient. Registers restore access to the missing information. The remaining decision is how long the unchanged factors will stay unchanged. That lifetime is measurable, and it is the next variable an adaptive policy should try to predict.
+For Table 4 add sibling worktrees ../phase14 at d09cd5c and ../phase15 at b461602. Run the first command from Phase 15 and the second from [Phase 16](https://github.com/jjackbauer/RustLace/blob/3dd7d81e11580c455d408f4a64f60e9920a1dd1b/tools/bench-symbolic.py) at 3dd7d81. Both use the same main checkout. The phase reports give the separate validation procedures.
+
+> taskset -c 8 python tools/bench-symbolic.py --cache ../baseline ../phase14
+
+> taskset -c 8 python tools/bench-symbolic.py --cache ../baseline ../phase14 ../phase15

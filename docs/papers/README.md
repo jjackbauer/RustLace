@@ -7,7 +7,7 @@ These three working papers follow that question from exact arithmetic to symboli
 |---|---|---|
 | [1. Exact Query Complexity of Individual Quotient Digits in Positional Arithmetic](query-complexity.md) | [PDF](query-complexity.pdf) | A proof of the worst-case read count, the condition for early termination and the minimum information a prefix must retain. |
 | [2. Formalization as an Instrument of Optimization Discovery](optimization-discovery.md) | [PDF](optimization-discovery.pdf) | How a selective reader uses the result, why a dense scan can lose to division and which comparisons remain open. |
-| [3. Proof-Guided Performance Engineering](proof-guided-performance.md) | [PDF](proof-guided-performance.pdf) | Fourteen phases of AI-assisted optimization, from selective arithmetic to Lean proofs and native measurements of cofactor reuse. |
+| [3. Proof-Guided Performance Engineering](proof-guided-performance.md) | [PDF](proof-guided-performance.pdf) | Sixteen phases of AI-assisted optimization, including when Lean helped guide a change and why fewer probes could still cost more time. |
 
 The papers describe research. For supported behavior see the [documentation index](../README.md).
 The engineering study links to an experimental revision and reports historical timings.
