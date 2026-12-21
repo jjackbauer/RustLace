@@ -33,6 +33,7 @@ describe implementing or extending RustLace itself.
 
 | Page | Read it when |
 |---|---|
+| [Papers](papers/README.md) | you want the proofs, finite checks and performance study for selective arithmetic |
 | [architecture.md](architecture.md) | you need the layering, the threading model, cancellation, the incremental cache, or the data flow of one run |
 | [architecture-ownership.md](architecture-ownership.md) | you are adding a numerical type, a crate or a dependency edge, or you need the normative ownership matrix and exception procedure |
 | [benchmarks-numerics.md](benchmarks-numerics.md) | you need the measured rational/symbolic/systems benchmark evidence and its environment |
