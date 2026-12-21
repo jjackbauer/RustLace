@@ -62,6 +62,11 @@ value is exact when its representation is exact (integers, terminating or recurr
 precision-limited when it is computed to the requested places; an `inexact` marker is provenance, not
 an error bound. Positions are UTF-16 code-unit offsets into the source text.
 
+The [precision planner](../lazy-precision.md) defers selected pure expressions inside
+`evalf`, `digit` and `digits`. It uses the same call boundary and precision settings as
+ordinary evaluation. User functions and calls observed by a progress sink retain the
+ordinary evaluation path.
+
 ## Errors
 
 Failures are `LangError`s built with `LangError::coded(message, position, code, category)`: the

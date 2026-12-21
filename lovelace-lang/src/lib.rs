@@ -29,6 +29,7 @@ pub mod name_suggestions;
 pub mod numeric;
 pub mod plot_file;
 pub mod plot_surface;
+mod precision_plan;
 pub mod print_budget;
 pub mod progress;
 pub mod real_literal_route;
@@ -1725,6 +1726,13 @@ impl Engine {
                 },
             },
             Expr::Call(name, args, pos) => {
+                // Plan only pure inputs. The regular call boundary still owns
+                // validation, cancellation, result provenance and cap notices.
+                if matches!(name.as_str(), "evalf" | "digit" | "digits") {
+                    if let Some(values) = precision_plan::arguments(self, name, args) {
+                        return self.call(name, values, *pos);
+                    }
+                }
                 let mut values = Vec::with_capacity(args.len());
                 for a in args {
                     // An argument's subtree is uncharged: the budget measures the DESCENT the

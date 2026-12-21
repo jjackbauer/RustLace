@@ -167,6 +167,17 @@ An exact answer stays exact: `evalf(1/2, 40)` is `0.5`, not a 40-digit approxima
 zeros. `evalf` is the bridge from `Symbolic` to `Real`; it is not a general "print more digits"
 button for an already numeric value, because a value only stores the digits it was computed with.
 
+### When the engine can skip digits
+
+In `evalf((sqrt(2)+sqrt(3))/2, 12)`, the engine can start with short prefixes
+of the roots. It checks that the smallest and largest possible results agree at
+12 decimal places. If they differ, it computes more digits or uses the ordinary
+evaluator. This leaves the computation and display settings unchanged.
+
+A stored value already consumed its original budget. Write the expression inside
+`evalf` to let the request guide the calculation. A separate assignment such as
+`x = sqrt(2)` still computes the full value. See the [supported expressions and measurements](../lazy-precision.md).
+
 ## Display: truncation, not rounding
 
 A non-periodic Real stores `int * 10^exp` digits. The renderer takes the stored fractional digit
