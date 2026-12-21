@@ -1,6 +1,48 @@
 //! Long products keep their nonzero product in factored form: a stable
 //! cofactor and the current values of a group of mutable occurrences.
+mod history;
 use super::{Rat, Register, cancel, size};
+use history::{Decision, History};
+
+/// The left side includes the stable cofactor. Right is nonempty and
+/// excludes the left positions. Both products are invalidated at zero.
+struct Split {
+    left: u64,
+    right: u64,
+    cached: Option<(Rat, Rat)>,
+}
+
+impl Split {
+    fn limbs(&self) -> usize {
+        self.cached.as_ref().map_or(0, |(a, b)| size(a) + size(b))
+    }
+
+    fn update(&mut self, changed: u64, c: &Rat, args: &[usize], slots: &[Register]) -> Option<Rat> {
+        let terms = |bits: u64| {
+            args.iter()
+                .enumerate()
+                .filter(move |(pos, _)| bits & (1u64 << pos) != 0)
+                .map(|(_, &j)| &slots[j].value)
+        };
+        let (a, b) = if let Some((mut a, mut b)) = self.cached.take() {
+            if changed & self.left != 0 {
+                a = extend(c.clone(), terms(self.left))?;
+            }
+            if changed & self.right != 0 {
+                b = fold(terms(self.right))?;
+            }
+            (a, b)
+        } else {
+            (
+                extend(c.clone(), terms(self.left))?,
+                fold(terms(self.right))?,
+            )
+        };
+        let result = a.mul(&b);
+        self.cached = Some((a, b));
+        Some(result)
+    }
+}
 
 struct Group {
     // Membership is by operand position, including duplicate register uses.
@@ -9,6 +51,9 @@ struct Group {
     first: usize,
     zeros: usize,
     fixed: Option<Rat>,
+    split: Option<Box<Split>>,
+    subset: u64,
+    history: Option<Box<History>>,
 }
 
 impl Group {
@@ -17,6 +62,25 @@ impl Group {
         self.count = 0;
         self.zeros = 0;
         self.fixed = None;
+        self.subset = 0;
+        self.history = None;
+        self.split = None;
+    }
+
+    fn discard_split(&mut self, limbs: &mut usize) {
+        if let Some(part) = self.split.take() {
+            *limbs -= part.limbs();
+        }
+    }
+
+    fn select(&mut self, mask: u64) {
+        self.active.fill(false);
+        self.count = 0;
+        let mut bits = mask;
+        while bits != 0 {
+            self.include(bits.trailing_zeros() as usize);
+            bits &= bits - 1;
+        }
     }
 
     fn include(&mut self, pos: usize) {
@@ -38,6 +102,9 @@ pub(super) struct Products {
     pub(super) hits: usize,
     pub(super) zeros: usize,
     pub(super) prepared: bool,
+    history_limbs: usize,
+    pub(super) restored: usize,
+    pub(super) regrouped: usize,
 }
 
 impl Products {
@@ -48,6 +115,9 @@ impl Products {
             first: 0,
             zeros: 0,
             fixed: None,
+            split: None,
+            subset: 0,
+            history: None,
         });
         self.groups.len() - 1
     }
@@ -57,6 +127,7 @@ impl Products {
             group.reset();
         }
         self.limbs = 0;
+        self.history_limbs = 0;
     }
 
     pub(super) fn evaluate(
@@ -75,6 +146,11 @@ impl Products {
             if let Some(c) = &g.fixed {
                 self.limbs -= size(c);
             }
+            if let Some(h) = &g.history {
+                self.limbs -= h.limbs;
+                self.history_limbs -= h.limbs;
+            }
+            g.discard_split(&mut self.limbs);
             g.reset();
             g.zeros = args.iter().filter(|&&j| get(j).is_zero()).count();
             if g.zeros == 0 {
@@ -86,6 +162,7 @@ impl Products {
 
         // The previous register values are valid until this pass ends.
         // Update multiplicities even if the visible product stays zero.
+        let mut mask = 0u64;
         let mut changes = 0;
         let mut covered = g.fixed.is_some();
         for (pos, &j) in args.iter().enumerate() {
@@ -93,11 +170,18 @@ impl Products {
                 g.zeros -= usize::from(before.is_zero());
                 g.zeros += usize::from(get(j).is_zero());
                 changes += 1;
+                if args.len() <= 64 {
+                    mask |= 1 << pos;
+                }
                 covered &= g.active[pos];
             }
         }
         debug_assert!(changes > 0);
+        if !covered || g.zeros != 0 {
+            g.discard_split(&mut self.limbs);
+        }
         if !covered {
+            g.subset = 0;
             if let Some(c) = g.fixed.take() {
                 self.limbs -= size(&c);
             }
@@ -119,6 +203,70 @@ impl Products {
         }
 
         self.prepared |= old.is_zero();
+        if covered && mask != 0 && changes < g.count && !old.is_zero() {
+            // Two consecutive uses of a strict subset justify folding
+            // the other active factors into the cofactor. The first
+            // narrowed evaluation uses exactly the old number of multiplies.
+            if g.subset == mask {
+                g.discard_split(&mut self.limbs);
+                let mut c = g.fixed.take()?;
+                self.limbs -= size(&c);
+                for (pos, &j) in args.iter().enumerate() {
+                    if g.active[pos] && previous[j].is_none() {
+                        if cancel::check() {
+                            return None;
+                        }
+                        c = c.mul(get(j));
+                    }
+                }
+                g.select(mask);
+                self.limbs += size(&c);
+                g.fixed = Some(c);
+                g.subset = 0;
+                self.regrouped += 1;
+            } else {
+                g.subset = mask;
+            }
+        } else {
+            g.subset = 0;
+        }
+        let mut admit = false;
+        if !covered
+            && mask != 0
+            && 2 * changes < args.len()
+            && (!old.is_zero() || 2 * g.count >= args.len())
+        {
+            let h = g.history.get_or_insert_with(Default::default);
+            let before = h.limbs;
+            let decision = h.choose(args, slots, mask, old.is_zero());
+            self.history_limbs = self.history_limbs - before + h.limbs;
+            self.limbs = self.limbs - before + h.limbs;
+            match decision {
+                Decision::Ordinary => {}
+                Decision::Widen(union, right) => {
+                    if union != right {
+                        g.split = Some(Box::new(Split {
+                            left: union ^ right,
+                            right,
+                            cached: None,
+                        }));
+                    }
+                    g.select(union);
+                    self.regrouped += 1;
+                }
+                Decision::Restore(c) => {
+                    g.select(mask);
+                    self.limbs += size(&c);
+                    g.fixed = Some(c);
+                    covered = true;
+                    self.restored += 1;
+                }
+                Decision::Admit => {
+                    g.select(mask);
+                    admit = true;
+                }
+            }
+        }
         if covered {
             self.hits += 1;
             self.patched += 1;
@@ -127,7 +275,9 @@ impl Products {
             if 2 * g.count > args.len() - 1 {
                 return all();
             }
-            let fixed = if !old.is_zero() && 3 * changes < args.len() - 1 {
+            // Division removes only changed factors. A wider group needs
+            // a partitioned fold that excludes the entire union.
+            let fixed = if g.count == changes && !old.is_zero() && 3 * changes < args.len() - 1 {
                 self.patched += 1;
                 let mut c = old.clone();
                 for &j in args {
@@ -150,10 +300,23 @@ impl Products {
                         .map(|(&j, _)| get(j)),
                 )?
             };
+            if admit {
+                let h = g.history.as_mut()?;
+                let before = h.limbs;
+                h.insert(args, slots, mask, &fixed, self.history_limbs - before);
+                self.limbs = self.limbs - before + h.limbs;
+                self.history_limbs = self.history_limbs - before + h.limbs;
+            }
             self.limbs += size(&fixed);
             g.fixed = Some(fixed);
         }
 
+        if let Some(part) = &mut g.split {
+            let before = part.limbs();
+            let result = part.update(mask, g.fixed.as_ref()?, args, slots)?;
+            self.limbs = self.limbs - before + part.limbs();
+            return Some(result);
+        }
         let mut result = g.fixed.as_ref()?.mul(get(args[g.first]));
         if g.count == 1 {
             return Some(result);
@@ -173,7 +336,10 @@ impl Products {
 }
 
 fn fold<'a>(mut values: impl Iterator<Item = &'a Rat>) -> Option<Rat> {
-    let mut acc = values.next()?.clone();
+    extend(values.next()?.clone(), values)
+}
+
+fn extend<'a>(mut acc: Rat, values: impl Iterator<Item = &'a Rat>) -> Option<Rat> {
     for value in values {
         if cancel::check() {
             return None;
@@ -194,6 +360,134 @@ mod tests {
     fn plan(names: &[&str]) -> EvaluationPlan {
         let e = Expr::Mul(names.iter().map(|s| Expr::sym(s)).collect());
         EvaluationPlan::build(&Pool::default().intern(&e)).unwrap()
+    }
+
+    const NAMES: [&str; 10] = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"];
+
+    fn check(p: &mut EvaluationPlan, values: &[Rat; 10]) {
+        let args: Vec<_> = NAMES.iter().copied().zip(values).collect();
+        let expected = values.iter().fold(Rat::one(), |t, v| t.mul(v));
+        assert_eq!(p.evaluate(&args), Some(expected));
+        assert!(p.products.history_limbs <= 2048);
+        assert_eq!(
+            p.products.limbs,
+            p.products.history_limbs
+                + p.products
+                    .groups
+                    .iter()
+                    .map(|g| g.fixed.as_ref().map_or(0, size)
+                        + g.split.as_ref().map_or(0, |s| s.limbs()))
+                    .sum::<usize>()
+        );
+    }
+
+    #[test]
+    fn widen_on_a_profitable_cycle_then_shrink_and_validate_outside_writes() {
+        let mut p = plan(&NAMES);
+        let mut v = std::array::from_fn(|_| Rat::one());
+        check(&mut p, &v);
+        for step in 0..3 {
+            v[step % 2] = Rat::from_i64(step as i64 + 2);
+            v[2] = Rat::from_i64(step as i64 + 4);
+            check(&mut p, &v);
+        }
+        assert_eq!(p.last_regrouped_products(), 1);
+        assert_eq!(p.products.groups[0].count, 3);
+        for k in 7..=8 {
+            v[2] = Rat::from_i64(k);
+            check(&mut p, &v);
+        }
+        assert_eq!(p.last_regrouped_products(), 1);
+        assert_eq!(p.products.groups[0].count, 1);
+        v[0] = Rat::zero();
+        check(&mut p, &v);
+        v[1] = Rat::from_i64(-3);
+        check(&mut p, &v);
+        v[0] = Rat::from_i64(12);
+        check(&mut p, &v);
+    }
+
+    #[test]
+    fn split_refreshes_either_side_and_expires_at_zero() {
+        let mut p = plan(&NAMES);
+        let mut v = std::array::from_fn(|_| Rat::one());
+        check(&mut p, &v);
+        for i in 0..20 {
+            let j = 2 * (i % 2);
+            v[j] = Rat::from_i64((i + 2) as i64);
+            v[j + 1] = Rat::from_i64((i + 3) as i64);
+            check(&mut p, &v);
+        }
+        assert!(p.products.groups[0].split.is_some());
+        v[1] = Rat::zero();
+        check(&mut p, &v);
+        assert!(p.products.groups[0].split.is_none());
+        v[2] = Rat::from_i64(-5);
+        check(&mut p, &v);
+        v[1] = Rat::from_i64(9);
+        check(&mut p, &v);
+        p.limbs = 8192;
+        check(&mut p, &v);
+        assert!(!p.ready);
+        assert_eq!(p.products.history_limbs, 0);
+        check(&mut p, &v);
+        assert!(p.last_full_pass());
+    }
+
+    #[test]
+    fn exact_history_restores_rotations_and_rejects_drift() {
+        let mut p = plan(&NAMES);
+        let mut hits = 0;
+        for i in 0..40 {
+            let mut v = std::array::from_fn(|n| Rat::from_i64(n as i64 + 1));
+            v[i % 10] = Rat::from_i64(i as i64 + 17);
+            check(&mut p, &v);
+            hits += p.last_restored_cofactors();
+        }
+        assert!(hits >= 18);
+        // Change an outside position and leave it changed. One step later
+        // the old mask reappears with an invalid saved complement.
+        for i in 40..42 {
+            let mut v = std::array::from_fn(|n| Rat::from_i64(n as i64 + 1));
+            v[5] = Rat::from_i64(99);
+            v[i % 10] = Rat::from_i64(i as i64 + 17);
+            check(&mut p, &v);
+            assert_eq!(p.last_restored_cofactors(), 0);
+        }
+        assert_eq!(p.products.history_limbs, 0);
+        assert_eq!(p.evaluate(&[]), None);
+        assert_eq!(p.products.limbs, 0);
+        assert!(p.products.groups[0].history.is_none());
+    }
+
+    #[test]
+    fn evolving_groups_match_fresh_folds_including_zero_intervals() {
+        let mut p = plan(&NAMES);
+        let mut v = std::array::from_fn(|_| Rat::one());
+        for i in 0..512usize {
+            let x = Rat::from_i64((i % 11) as i64 - 5)
+                .div(&Rat::from_i64((i % 7 + 1) as i64))
+                .unwrap();
+            let mask = match (i / 32) % 5 {
+                0 => 3 << (i % 2),
+                1 => 1 << (i % 10),
+                2 => 1 << 9,
+                3 => 0x3ff,
+                _ => 3,
+            };
+            for (j, val) in v.iter_mut().enumerate() {
+                if mask & (1 << j) != 0 {
+                    *val = x.clone();
+                }
+            }
+            if i % 17 == 0 {
+                v[8] = Rat::zero();
+            }
+            if i % 17 == 5 {
+                v[8] = Rat::one();
+            }
+            check(&mut p, &v);
+        }
     }
 
     #[test]

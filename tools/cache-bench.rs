@@ -144,6 +144,10 @@ fn main() {
         "product-rare",
         "product-wave",
         "product-pairs",
+        "product-overlap",
+        "product-disjoint",
+        "product-shrink",
+        "product-drift",
     ] {
         product(name);
     }
@@ -206,6 +210,33 @@ fn product(name: &str) {
                 args[i % 9].1 = &value;
                 if i % 16 != 0 {
                     args[9].1 = &zero;
+                }
+            }
+            "product-overlap" | "product-disjoint" => {
+                // Hold the other pair at its last value while this one changes.
+                let offset = if name == "product-overlap" { 1 } else { 2 };
+                let even = &fractions[(i / 2) % 97];
+                let odd = &fractions[((i + 1) / 2) % 97];
+                args[0].1 = even;
+                args[offset + 1].1 = odd;
+                if offset == 1 {
+                    args[1].1 = &value;
+                } else {
+                    args[1].1 = even;
+                    args[2].1 = odd;
+                }
+            }
+            "product-shrink" => {
+                let block = &fractions[(i / 32) % 97];
+                for a in &mut args[1..4] {
+                    a.1 = block;
+                }
+            }
+            "product-drift" => {
+                // Same rotating masks, but the complement drifts each lap.
+                args[0].1 = &fixed[0];
+                for (j, a) in args.iter_mut().enumerate() {
+                    a.1 = &fractions[((i + 10 - j) / 10) % 97];
                 }
             }
             "product-pairs" => {

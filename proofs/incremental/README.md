@@ -213,3 +213,73 @@ the same LEAN_PATH using `lean -DwarningAsError=true GroupedProducts.lean`.
   machine times to exact arithmetic.
 
 See the [implementation and measurements](../../docs/grouped-products.md).
+
+## Phase 15 adaptive groups and cofactor caching
+
+[AdaptiveGroups.lean](AdaptiveGroups.lean) proves 14 results about
+reusing exact products. Run the following with Lean 4.33.1 from this
+directory. Only Std and the earlier local proofs are needed.
+
+```sh
+set -e
+out=$(mktemp -d)
+export LEAN_PATH="$out"
+for m in Incremental Adaptive Products ProductInformation ProductMachine ProductDeltas GroupedProducts AdaptiveGroups; do
+  lean -DwarningAsError=true -o "$out/$m.olean" "$m.lean"
+done
+```
+
+### What a group must cover
+
+A group G lets an evaluator hold the product of factors outside G fixed.
+**coverage** characterizes when that cofactor is valid for every input
+and every sequence of independent writes from an allowed set. Every
+allowed position must belong to G. For necessity, start with ones and
+write zero to an uncovered position. Sufficiency follows from phase 14's
+stability proof. **minimum_width** therefore gives a matching lower bound
+on active width for this policy class. This is not a lower bound on all
+algorithms or on DAGs whose inputs necessarily change together.
+
+**restored** proves that an older cofactor works again if the current
+outside values equal the saved ones, regardless of intervening writes.
+Equality of those values is sufficient. Different values can also
+produce the same product. **narrow** proves the identity for moving
+unchanged factors from the group into its cofactor. **split_cached**
+proves reconstruction from two partial products, with the cofactor
+included on the left.
+
+### When the work pays off
+
+The following statements use nonnegative integer costs in consistent
+units and strict improvement. Equality means a tie.
+
+* **trace_pays** covers an arbitrary sequence. Add up the savings on
+  cheaper steps. They must exceed setup, tracking and the sum of the
+  losses on more expensive steps. The comparison allows varying costs
+  and admits charges for evictions or bad predictions.
+* **cache_pays** gives the fixed-cost case. Let B be arithmetic cost on
+  a miss, a the active width, M the cost of multiplication, V validation
+  per hit, H extra work per miss and S setup. With p hits and q misses,
+  caching wins exactly when S + qH < p(B − aM − V).
+  **viable** requires a positive margin for any number of hits to
+  suffice. **hit_threshold** gives the minimum hit count as
+  ⌊(S + qH)/(B − aM − V)⌋ + 1 when the denominator is positive.
+* **group_pays** specializes the comparison to one group.
+  **segment_pays** compares keeping width u throughout with using
+  widths a and b for r and s nonzero answers, in multiplication units.
+  Adaptation wins exactly when its extra cost is below
+  r(u − a) + s(u − b). **shrink_pays** accounts for the first narrow
+  evaluation. Moving a − b factors into the cofactor costs exactly the
+  multiplications saved on that first call. Later uses create savings.
+* **cycle_threshold** compares a fresh partition plus two predicted
+  cycles against three misses of type A and two of type B. The model
+  charges one tracking unit per predicted reuse. **split_pays** compares
+  two partial products with recomputing a widened group. If the left
+  side has L active positions and the right R, a left-only update saves
+  R − 1 multiplications and a right-only update saves L. Updating both
+  saves none. Summed savings must exceed tracking.
+
+These theorems do not predict future activity, validate the Rust
+implementation or assign hardware timings. See the
+[policy and benchmark](../../docs/adaptive-groups.md) for the engineering
+choices and their measured consequences.

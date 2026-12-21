@@ -190,6 +190,16 @@ impl EvaluationPlan {
         self.products.hits
     }
 
+    /// Previously displaced cofactors restored after exact validation.
+    pub fn last_restored_cofactors(&self) -> usize {
+        self.products.restored
+    }
+
+    /// Groups widened or narrowed by the adaptive policy.
+    pub fn last_regrouped_products(&self) -> usize {
+        self.products.regrouped
+    }
+
     /// Long products resolved by a zero factor on the last attempt.
     pub fn last_zero_products(&self) -> usize {
         self.products.zeros
@@ -205,6 +215,8 @@ impl EvaluationPlan {
         self.products.hits = 0;
         self.products.zeros = 0;
         self.products.prepared = false;
+        self.products.restored = 0;
+        self.products.regrouped = 0;
         if cancel::check()
             || bindings
                 .iter()
