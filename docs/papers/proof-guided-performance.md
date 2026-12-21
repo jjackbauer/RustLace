@@ -6,17 +6,17 @@
 
 ### Abstract
 
-When three positions in a ten-factor product changed repeatedly, the first incremental product implementation took 6.347 µs per call, slightly longer than its predecessor. The next implementation cached the product of the seven stable positions. In a new paired comparison, latency fell from 6.539 to 2.609 µs. When changes spread across nine positions behind a zero, the same implementation recorded no reuse and ran more slowly in both series.
+On a 64-input stream, Phase 18 of RustLace cut the number of operand widths processed for arithmetic selection from 65,536 to 2,048. End-to-end time barely moved. Following the call back to the input interface exposed 4,096 name comparisons for every complete binding. Reusing a validated layout reduced that count to 64. The same stream ran 4.46× and 3.10× faster in two comparisons with Phase 18. When the caller supplied a single changed index on a steady stream, the gains reached 17.14× and 15.53×.
 
-This retrospective follows sixteen phases of AI-assisted work on RustLace, a Rust engine for exact and symbolic computation. It asks how a formal argument can change the next engineering decision. We trace three kinds of evidence through the session. A proof identifies information an evaluator can discard. A cost comparison states when discarding work should pay. A benchmark tests the resulting implementation under a particular distribution of changes. A final policy provably limits unsuccessful probes. None of the 17 product workloads ran faster than its immediate predecessor in both timing series. The case shows how a proof can guide a design even when measurements argue against adopting it.
+This retrospective traces nineteen phases of AI-assisted optimization in a Rust engine for exact and symbolic computation. Lean proofs identified information the evaluator could discard and costs it could avoid. Native measurements challenged the scope of those models. The most productive negative result redirected attention from arithmetic inside the graph to work performed before the graph ran.
 
 ### 1. The unit of study
 
-The unit of analysis is a decision between two ways to compute the same result. For each decision we reconstruct the available information, the operations it permits us to omit, the costs that remain and an input on which the proposed improvement could fail. The [experimental snapshot](https://github.com/jjackbauer/RustLace/tree/3dd7d81e11580c455d408f4a64f60e9920a1dd1b) ends at Phase 16. The timings come from its archived comparisons. We performed no new timing runs for this paper.
+The unit of analysis is a decision between two ways to compute the same result. For each decision we reconstruct the available information, the operations it permits us to omit, the costs that remain and an input on which the proposed improvement could fail. The [experimental snapshot](https://github.com/jjackbauer/RustLace/tree/7326ce5d2af0676f989cead835136f8f49e96e91) ends at Phase 19. Tables 1–6 draw on archived comparisons. Figure 1 adds a controlled rerun of Phases 11–19 for this paper.
 
 The engineer set the sequence of questions, requested comparisons with prior versions and challenged the grounds for proposed optimizations. The AI assistant helped formulate conjectures, develop Lean proofs, implement Rust changes and interpret measurements. The early phases explored several designs. After graph execution, the engineer explicitly asked which recommendations had proofs. Subsequent requests paired a break-even argument with a native implementation and a comparison against the preceding phase.
 
-We reconstruct the sequence from the engineer’s requests, revision history, proof modules and benchmark reports. Several commits contain proofs and code together. The record establishes the questions asked and the designs tested, but cannot date each insight within a commit. It leaves open whether the same engineer could have found them as quickly without Lean. Section 12 proposes an experiment to measure that effect.
+We reconstruct the sequence from the engineer’s requests, revision history, proof modules and benchmark reports. Several commits contain proofs and code together. The record establishes the questions asked and the designs tested, but cannot date each insight within a commit. It leaves open whether the same engineer could have found them as quickly without Lean. Section 17 proposes an experiment to measure that effect.
 
 ---
 
@@ -263,7 +263,143 @@ Each series rotated nine runs per revision for Phase 15 and twelve for Phase 16 
 
 ---
 
-## 11. Related work and the scope of the claim
+## 11. Phase 17. How expensive is one operation?
+
+### The size of the numbers matters
+
+Phase 16 limited the number of unsuccessful probes. It left open the cost of the arithmetic each probe might save. Consider a product whose previous value is nonzero. To recover the unchanged part, the evaluator can divide out the old values of the changed factors or multiply the retained factors together. Both routes then multiply in the new values. How should the evaluator price the two routes?
+
+The [limb model](https://github.com/jjackbauer/RustLace/blob/8b09e1c00d78e434d8412b77612b497a379c76da/proofs/incremental/LimbCosts.lean) measures a rational by the number of 64-bit words in its numerator magnitude and denominator together. Charge a multiplication the product of the two input widths. Let the estimated running width grow by addition. For a starting width D and successive widths X, the resulting score has a useful closed form.
+
+> sweep(D, X) = D S(X) + P(X)
+
+Here S sums the widths and P sums their products over all unordered pairs of distinct positions. Cancellation can shrink the intermediates. Lean bounds the sum of actual width products under this growth assumption. Comparing two upper bounds alone cannot establish which computation finishes first.
+
+### A failed prediction changes the price
+
+The pilot charged twice the width score for division. On the moving 1,024 case it replaced two divisions with seven multiplications. The ratios against Phase 16 were 0.513 and 0.858. Several small calls could cost more than the model allowed. We added a fixed charge C per weighted call and chose C = 256 after observing the pilot.
+
+For removed widths R and retained widths K, dividing wins in the revised model when the following inequality holds. F is the margin required to change a previous decision. The first retained value is copied, leaving one fewer multiplication.
+
+> 2 [D S(R) + P(R) + C |R|] + F < P(K) + C (|K| − 1)
+
+With D = 18, removed widths 18 and 2 and eight retained widths of 2, the scores change from 792 versus 112 to 1,816 versus 1,904. The revised rule keeps division. Lean verifies the reversal. The calibration remains empirical.
+
+### What survived measurement?
+
+In the [57-case comparison](https://github.com/jjackbauer/RustLace/blob/8b09e1c00d78e434d8412b77612b497a379c76da/docs/limb-costs.md), moving the factor (2^8192 + 1) favored rebuilding by 1.65× and 2.19×. Keeping five large factors fixed in the retained-256 case favored division by 1.29× and 1.16×. Across all cases the median ratios were 0.990 and 1.026. The new rule still scanned the operands to decide which work to avoid.
+
+---
+
+## 12. Phase 18. A cheaper decision, a flat result
+
+### Maintaining the evidence for a choice
+
+The phase 17 score suggested its own optimization. If A and B are disjoint sets of positions, the pairs crossing the partition contribute exactly S(A) S(B).
+
+> P(A ∪ B) = P(A) + P(B) + S(A) S(B)
+
+The evaluator can remove the old changed positions from the total, recover the retained score and add the new positions. Two sums alone miss a detail. Phase 17 also checks whether any operand reaches eight limbs. Widths (2, 6, 7) and (3, 4, 8) have equal sums and equal pair scores, yet only the second reaches eight. The [Lean counterexample](https://github.com/jjackbauer/RustLace/blob/465561891a697e0604520480b8b7cdda7d88a058/proofs/incremental/IncrementalCosts.lean) extends these triples to ten positions where the decisions differ. A count of wide operands preserves the distinction.
+
+For products of 5 through 64 factors, the [implementation](https://github.com/jjackbauer/RustLace/blob/465561891a697e0604520480b8b7cdda7d88a058/lovelace-symbolics/src/cache/plan/product.rs) records each changed position in a mask as the graph schedules work. With k changed occurrences it updates the three statistics in O(k) and chooses a route in O(1). The proof assumes accurate notifications. The Rust tests check the mask against a full scan. Both revisions agreed with fresh evaluation on 29,725 calls each.
+
+### The counterexample was in the timing
+
+Each trace below changes one of 64 inputs per step. Drift moves the write across positions. Steady keeps writing to one position. Count the widths consumed by the selector or its maintained statistics over 1,024 updates, excluding initialization.
+
+| Stream | Widths in 17 | Widths in 18 | 18 vs 17 A | 18 vs 17 B |
+|---|---:|---:|---:|---:|
+| Drift 64 | 65,536 | 2,048 | 1.018 | 0.997 |
+| Steady 64 | 64 | 2,048 | 0.863 | 0.912 |
+
+Table 5. [Phase 18 traces and paired timings](https://github.com/jjackbauer/RustLace/blob/465561891a697e0604520480b8b7cdda7d88a058/docs/incremental-costs.md). Ratios above one favor Phase 18. The counts follow from the trace and the algorithm. They measure only widths processed for this decision.
+
+Drift needed 1,024 decisions. The 32-fold reduction in widths bought a 1.8% timing improvement in A and a 0.3% loss in B. Steady needed just one decision followed by 1,023 hits. Eager maintenance increased the count 32-fold and time rose 16% and 10%. Only three of 29 product cases improved in both series.
+
+The steady result made sense under the maintenance model. Drift posed a different question. What did every call still do before the product evaluator learned that only one input had changed?
+
+---
+
+## 13. Phase 19. Finding the quadratic cost
+
+### Follow the call back to its inputs
+
+The [Phase 18 report](https://github.com/jjackbauer/RustLace/blob/465561891a697e0604520480b8b7cdda7d88a058/docs/incremental-costs.md) flagged two loops outside the product code. Before executing the graph, the plan [checked each name against earlier names](https://github.com/jjackbauer/RustLace/blob/465561891a697e0604520480b8b7cdda7d88a058/lovelace-symbolics/src/cache/plan.rs#L225). It then [searched the supplied vector from the beginning](https://github.com/jjackbauer/RustLace/blob/465561891a697e0604520480b8b7cdda7d88a058/lovelace-symbolics/src/cache/plan.rs#L339) for every required input. Both loops ran even when a single position changed. This observation redirected the next experiment from product arithmetic to input binding.
+
+For a complete permutation of n distinct inputs, validation compares every unordered pair once. The successful searches visit positions 1 through n in some order. Reordering the caller’s vector cannot change their sum.
+
+> n(n − 1) / 2 + n(n + 1) / 2 = n²
+
+At n = 64 that is 2,016 duplicate checks and 2,080 search comparisons. The [Lean proof](https://github.com/jjackbauer/RustLace/blob/7326ce5d2af0676f989cead835136f8f49e96e91/proofs/incremental/Bindings.lean) counts name comparisons. It assigns no time to comparing bytes. The count gave a testable hypothesis without requiring a cycle estimate.
+
+### Three contracts for the same result
+
+The [named API](https://github.com/jjackbauer/RustLace/blob/7326ce5d2af0676f989cead835136f8f49e96e91/lovelace-symbolics/src/cache/plan/bindings.rs) remembers where each required input appeared. On the next complete call, checking the name at each remembered position validates the permutation in 64 comparisons. A different order rebuilds the mapping. Extra names need a separate uniqueness check because a required-position check would miss duplicate extras.
+
+An ordered vector in plan order removes name checks but still supplies every value. A sparse call instead supplies assignments to plan-local indices. The first complete evaluation establishes a baseline. A failed update or discarded state requires another complete evaluation.
+
+Lean characterizes equality of the reconstructed input state. Every written value must match its target, and every omitted value must be unchanged. A changed factor hidden behind a zero explains why equality of today’s answer is too weak. When that zero clears, an omitted write can become visible. Combining reconstruction with the earlier propagation theorem gives equality with full execution under its scheduling and cache assumptions.
+
+### When can sparse input pay?
+
+For t calls with K assignments, setup I, complete binding cost B, fixed sparse cost H and cost U per assignment, the strict condition after canceling common work is
+
+> I + K U < t (B − H).
+
+If the producer must compare two complete vectors to discover the changes, that work belongs on the left. The sparse benchmark gives the producer the changed index directly.
+
+---
+
+## 14. What became faster?
+
+### First hold the interface fixed
+
+The strongest test of the binding hypothesis uses the original named API. On Steady 64 the caller still supplied all names and values. In series A, median time fell from 15.591 to 2.241 µs. In B it fell from 15.237 to 2.169 µs. Drift 64, the case that prompted the investigation, improved 4.46× and 3.10× with the same interface.
+
+| Workload | P18 ns A | P19 ns A | Ratio A | Ratio B |
+|---|---:|---:|---:|---:|
+| Drift 64, named | 20,937 | 4,700 | 4.455 | 3.099 |
+| Steady 64, named | 15,591 | 2,241 | 6.957 | 7.025 |
+| Reverse 64, named | 17,323 | 2,291 | 7.561 | 6.664 |
+| Ordered 10 | 2,064 | 1,320 | 1.564 | 1.530 |
+| Ordered 32 | 4,689 | 2,004 | 2.340 | 3.533 |
+| Ordered 64 | 17,333 | 2,017 | 8.593 | 8.001 |
+| Sparse 10 | 1,997 | 1,369 | 1.459 | 1.577 |
+| Sparse 32 | 4,760 | 989 | 4.813 | 5.122 |
+| Sparse 64 | 17,622 | 1,028 | 17.142 | 15.534 |
+| Dense 64 | 78,290 | 48,261 | 1.622 | 1.219 |
+
+Table 6. [Paired medians](https://github.com/jjackbauer/RustLace/blob/7326ce5d2af0676f989cead835136f8f49e96e91/docs/compiled-bindings.md) for the two original 64-input streams and all eight added cases. Each row has its own Phase 18 named baseline. Ordered and sparse rows change one value. Dense submits all 64 assignments. The reverse row repeats a fixed reversed order. Setup is outside the timed loop.
+
+### What does the new contract buy?
+
+Within Phase 19, supplying one index instead of a full ordered vector roughly halved latency at 64 inputs. Against Phase 18’s named path the same sparse workload gained 17.14× and 15.53×. Including compilation of a plan from an existing graph and its initial binding, a [separate experiment](https://github.com/jjackbauer/RustLace/blob/7326ce5d2af0676f989cead835136f8f49e96e91/tools/binding-stream.rs) measured 2.04× over four calls and 4.93× over 32. A single call at ten inputs was slower.
+
+Across the original 60 cases, median ratios were 1.147 and 1.019. The short API case took 19% and 9% longer. Expanded differentiation took 11% and 12% longer. Each input path matched fresh evaluation on 37,925 calls. The results support a binding bottleneck on wide streams. They leave its exact share of total time and the causes of individual regressions open.
+
+---
+
+## 15. Speedup by optimization phase
+
+The earlier tables compare adjacent revisions, sometimes on different workloads. To put the iterations on one scale, we reran the same two products at every phase that offered the compiled plan interface. We kept the complete named call even at Phase 19. This design excludes the extra benefit of a producer that already knows the changed index.
+
+![Speedup by phase relative to Phase 11. At Phase 19, Steady reaches 26.1× and Drift reaches 21.6×.](iteration-speedup.png)
+
+Figure 1. For each workload, divide the Phase 11 median by the median at the indicated phase. Each median pools 18 runs. Steady changes the first factor. Drift changes one fractional factor at a time, moving through all 64 positions. Both axes are linear. [Run data](iteration-results.csv) and [Rust driver](iteration-bench.rs).
+
+### Two visible changes
+
+Phase 13 introduced incremental products. Speedups rose to 3.52× on Steady and 5.13× on Drift. From Phase 13 through Phase 18 they stayed within 3.52–3.89× and 5.08–5.56× respectively. The flat stretch is consistent with the concern raised by Table 5. This later rerun was unavailable when the binding loops were identified.
+
+From Phase 18 to Phase 19 the Steady median fell from 13.56 to 2.00 µs and the Drift median from 15.77 to 4.04 µs. Those adjacent gains of 6.80× and 3.90× agree in direction with Table 6. The larger endpoint labels measure the gain over the original Phase 11 plan.
+
+### Conditions of this rerun
+
+Each process compiled plans outside timing, checked 128 warm-up inputs per stream against fresh graph evaluation and timed 4,096 further calls. Two sets of nine rounds rotated the phase order in opposite directions on CPU 8. The driver always ran Steady first. These are two selected workloads. The chart cannot establish a trend across the whole suite or isolate the contribution of any one code change.
+
+---
+
+## 16. Related work and the scope of the claim
 
 ### The closest precedent
 
@@ -285,13 +421,13 @@ Firsov’s [Order Maintenance in Worst-Case Constant Time, Verified](https://arx
 
 ---
 
-## 12. What the session establishes
+## 17. What the session establishes
 
 ### Evidence for discovery
 
-The most informative intervention came after the engineer asked whether the graph optimizations rested on proof or speculation. The resulting model ruled out interaction width alone as a predictor of work. The request to strengthen the product proof then separated two interfaces. A write that supplies only a new value requires more retained information than one backed by registers containing the true old values. The next Rust design used those registers to defer arithmetic through zeros.
+Two questions changed the direction of the work. First the engineer asked what justified the graph optimizations. The resulting models ruled out interaction width alone as a predictor and distinguished a write supplying only a new value from one backed by registers containing old values. Those registers allowed the Rust evaluator to defer arithmetic through zeros.
 
-The record also identifies where formalization stopped helping. The bounds priced validation and routing symbolically. The engineer still had to choose a history size, estimate future repetitions and measure real costs. Overlapping pairs challenged hit count as a predictor. Phase 16 challenged the use of a probe bound as evidence of elapsed-time improvement. The session documents a practical use of Lean for generating and testing design choices. It cannot establish how many of them an engineer would have found without it.
+Later, the discrepancy in Table 5 led us to inspect the binding loops. Code inspection identified the candidate bottleneck. Lean established the comparison count and the conditions for bypassing complete binding. Table 6 tested the prediction with the existing interface before changing what the caller supplied. This sequence is evidence of discovery within one session. It cannot establish how quickly an engineer would have reached the same design without Lean.
 
 ### A test of the stronger claim
 
@@ -299,12 +435,10 @@ Assign independent sessions on matched tasks to four groups. All receive the sam
 
 ### Reproduction
 
-Use the [proof guide](https://github.com/jjackbauer/RustLace/blob/3dd7d81e11580c455d408f4a64f60e9920a1dd1b/proofs/incremental/README.md) with Lean 4.33.1 and the linked phase reports for their individual baselines. For Table 3, check out [Phase 14](https://github.com/jjackbauer/RustLace/tree/d09cd5c50740e4a07187743871801313f2a019d9) beside main at 4ddd4f5 in ../baseline and Phase 13 at 3a04c84 in ../phase13. From Phase 14 run the [benchmark driver](https://github.com/jjackbauer/RustLace/blob/d09cd5c50740e4a07187743871801313f2a019d9/tools/bench-symbolic.py) as follows.
+The [proof guide](https://github.com/jjackbauer/RustLace/blob/7326ce5d2af0676f989cead835136f8f49e96e91/proofs/incremental/README.md) gives Lean 4.33.1 commands. Use main at 4ddd4f5 in ../baseline. For Table 3, run the [Phase 14 driver](https://github.com/jjackbauer/RustLace/blob/d09cd5c50740e4a07187743871801313f2a019d9/tools/bench-symbolic.py) with Phase 13 at 3a04c84 in ../phase13. In each subsequent checkout use its own driver and a sibling worktree of the preceding phase.
 
 > taskset -c 8 python tools/bench-symbolic.py --cache ../baseline ../phase13
 
-For Table 4 add sibling worktrees ../phase14 at d09cd5c and ../phase15 at b461602. Run the first command from Phase 15 and the second from [Phase 16](https://github.com/jjackbauer/RustLace/blob/3dd7d81e11580c455d408f4a64f60e9920a1dd1b/tools/bench-symbolic.py) at 3dd7d81. Both use the same main checkout. The phase reports give the separate validation procedures.
+For Table 4, Phase 15 (b461602) takes ../phase14 (d09cd5c). Phase 16 (3dd7d81) takes both ../phase14 and ../phase15. For Sections 11–14 use Phase 17 (8b09e1c), Phase 18 (4655618) and [Phase 19](https://github.com/jjackbauer/RustLace/blob/7326ce5d2af0676f989cead835136f8f49e96e91/tools/bench-symbolic.py) (7326ce5), replacing ../phase13 with ../phase16, ../phase17 and ../phase18 respectively.
 
-> taskset -c 8 python tools/bench-symbolic.py --cache ../baseline ../phase14
-
-> taskset -c 8 python tools/bench-symbolic.py --cache ../baseline ../phase14 ../phase15
+Phases 17–19 used the two-series protocol in Section 7 with nine rotating runs per revision. The separate short streams used CPU 5 and nine alternating runs per revision. Shared host load, code layout and workload selection limit generalization. The linked phase reports give the measurements for each workload. The ratios in different experiments should not be multiplied.
