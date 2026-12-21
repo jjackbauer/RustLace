@@ -3,10 +3,10 @@
 Can a proof tell us which parts of a number a program can safely ignore?
 These two working papers follow one question from exact arithmetic to a Rust benchmark.
 
-| Working paper | What you will find |
-|---|---|
-| [1. Exact Query Complexity of Individual Quotient Digits in Positional Arithmetic](query-complexity.md) | A proof of the worst-case read count, the condition for early termination and the minimum information a prefix must retain. |
-| [2. Formalization as an Instrument of Optimization Discovery](optimization-discovery.md) | How a selective reader uses the result, why a dense scan can lose to division and which comparisons remain open. |
+| Working paper | PDF | What you will find |
+|---|---|---|
+| [1. Exact Query Complexity of Individual Quotient Digits in Positional Arithmetic](query-complexity.md) | [PDF](query-complexity.pdf) | A proof of the worst-case read count, the condition for early termination and the minimum information a prefix must retain. |
+| [2. Formalization as an Instrument of Optimization Discovery](optimization-discovery.md) | [PDF](optimization-discovery.pdf) | How a selective reader uses the result, why a dense scan can lose to division and which comparisons remain open. |
 
 The papers describe research. For supported behavior see the [documentation index](../README.md).
 The engineering study links to an experimental revision and reports historical timings.
