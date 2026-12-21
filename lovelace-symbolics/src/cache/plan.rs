@@ -128,7 +128,7 @@ impl EvaluationPlan {
                     .collect::<Option<Vec<_>>>()?;
                 let sum = matches!(root.as_ref(), Node::Add(_));
                 if !sum && args.len() >= 5 {
-                    Op::Product(self.products.allocate(), args)
+                    Op::Product(self.products.allocate(args.len()), args)
                 } else {
                     Op::Fold(sum, args)
                 }
@@ -185,6 +185,11 @@ impl EvaluationPlan {
         self.products.patched
     }
 
+    /// Products evaluated with an already cached group of unchanged factors.
+    pub fn last_cofactor_hits(&self) -> usize {
+        self.products.hits
+    }
+
     /// Long products resolved by a zero factor on the last attempt.
     pub fn last_zero_products(&self) -> usize {
         self.products.zeros
@@ -197,8 +202,9 @@ impl EvaluationPlan {
         self.swept = false;
         self.patched = 0;
         self.products.patched = 0;
+        self.products.hits = 0;
         self.products.zeros = 0;
-        self.products.recovered = false;
+        self.products.prepared = false;
         if cancel::check()
             || bindings
                 .iter()
@@ -354,7 +360,7 @@ impl EvaluationPlan {
                 && self.patched == 0
                 && self.products.patched == 0
                 && self.products.zeros == 0
-                && !self.products.recovered
+                && !self.products.prepared
             {
                 self.policy
                     .record(changed, work + self.evaluated + 1, self.full_work);

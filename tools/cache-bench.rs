@@ -140,6 +140,10 @@ fn main() {
         "product-zero-cross",
         "product-zeros",
         "product-rotate",
+        "product-hidden",
+        "product-rare",
+        "product-wave",
+        "product-pairs",
     ] {
         product(name);
     }
@@ -190,6 +194,22 @@ fn product(name: &str) {
                 if (1..=2).contains(&(i % 4)) {
                     args[9].1 = &zero;
                 }
+            }
+            "product-hidden" | "product-rare" => {
+                let period = if name == "product-hidden" { 2 } else { 32 };
+                if i % period != 0 {
+                    args[9].1 = &zero;
+                }
+            }
+            "product-wave" => {
+                args[0].1 = &fixed[0];
+                args[i % 9].1 = &value;
+                if i % 16 != 0 {
+                    args[9].1 = &zero;
+                }
+            }
+            "product-pairs" => {
+                args[1].1 = &fractions[i % 97];
             }
             "product-rotate" => {
                 args[0].1 = &fixed[0];

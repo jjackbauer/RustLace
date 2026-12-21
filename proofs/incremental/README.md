@@ -185,3 +185,31 @@ The [product information theorem](product-information.md) classifies the
 minimal distinctions required to answer up to k indexed writes. It also
 derives the shortest distinguishing sequence and proves how the cost
 changes when true old values are available from operand registers.
+
+## Phase 14 grouped product reuse
+
+[GroupedProducts.lean](GroupedProducts.lean) checks a lazy alternative to
+maintaining the nonzero product after every change. Compile it after the
+[product information modules](product-information.md#verification) with
+the same LEAN_PATH using `lean -DwarningAsError=true GroupedProducts.lean`.
+
+* **project** and **count_only** extract the zero count from the old/new
+  update rule. The count uses only zero tests and natural number operations.
+* **split_product** partitions the product by position. **stable** proves
+  that writes inside a group preserve the product of all positions outside
+  it. **divide_out** and **recover** derive that cofactor from a nonzero
+  old product by exact division.
+* **lazy_correct** combines these results for any finite stream of valid
+  writes in the group. A positive count certifies a zero result. Otherwise,
+  multiplying the cofactor by the current values inside the group gives
+  exactly the full product. A repeated operand is modeled by one write
+  for each affected occurrence.
+* **reuse_pays** compares reuse to rebuilding after both strategies have
+  checked for zeros. Let n be the number of factors, a the group size, M
+  the multiplication cost, H extra bookkeeping per call, r the number of
+  nonzero answers and z the number of zero answers. Reuse wins exactly
+  when setup + (r + z)H < r(n − 1 − a)M for a proper group. This model
+  predicts arithmetic savings under the given costs. It does not assign
+  machine times to exact arithmetic.
+
+See the [implementation and measurements](../../docs/grouped-products.md).

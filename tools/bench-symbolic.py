@@ -42,8 +42,8 @@ def compare(bins, cache=False):
                 if signatures.setdefault(name, result) != result:
                     raise ValueError(f"{name}: {signatures[name]} != {result}")
                 samples[k].setdefault(name, []).append(int(ns))
-    labels = ["main", "phase12" if cache else "phase6"] if len(bins) == 3 else ["main"]
-    print("case", *(s + "_ns" for s in labels), "phase13_ns" if cache else "phase7_ns", *("vs_" + s for s in labels))
+    labels = ["main", "phase13" if cache else "phase6"] if len(bins) == 3 else ["main"]
+    print("case", *(s + "_ns" for s in labels), "phase14_ns" if cache else "phase7_ns", *("vs_" + s for s in labels))
     if not signatures:
         raise ValueError("no samples")
     for name in signatures:

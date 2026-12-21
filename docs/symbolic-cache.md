@@ -90,6 +90,9 @@ and reuses cached totals for sparsely changing sums.
 [Phase 13](incremental-products.md) updates long products and handles changes
 to and from zero factors.
 
+[Phase 14](grouped-products.md) reuses unchanged factors across updates
+to a group of product positions, including changes behind a zero.
+
 ### Phase 10 benchmark
 
 Use separate worktrees of main at `4bb7f31` and phase 9 at `fd67fe8`.
