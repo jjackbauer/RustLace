@@ -130,6 +130,87 @@ fn main() {
     ] {
         direct(name);
     }
+    for name in [
+        "product-one",
+        "product-two",
+        "product-tie",
+        "product-dense",
+        "product-fraction",
+        "product-zero-held",
+        "product-zero-cross",
+        "product-zeros",
+        "product-rotate",
+    ] {
+        product(name);
+    }
+}
+
+// Use ten distinct symbols so expansion cannot merge repeated factors into powers.
+fn product(name: &str) {
+    use lovelace_symbolics::Rat;
+    let names = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"];
+    let f = Expr::Mul(names.iter().map(|s| Expr::sym(s)).collect());
+    #[cfg(not(feature = "plans"))]
+    let tree = lovelace_symbolics::expand(&f);
+    #[cfg(feature = "plans")]
+    let mut plan = {
+        let mut cache = lovelace_symbolics::cache::SymbolicCache::default();
+        for _ in 0..3 {
+            cache.expand(&f);
+        }
+        let graph = cache.expanded_graph(&f).unwrap();
+        assert!(matches!(graph.expression(),Expr::Mul(ref args) if args.len()==10));
+        graph.compile().unwrap()
+    };
+    let fixed: [Rat; 10] = std::array::from_fn(|j| Rat::from_i64(j as i64 + 2));
+    let zero = Rat::zero();
+    let fractions: Vec<_> = (2..99)
+        .map(|j| Rat::from_i64(-j).div(&Rat::from_i64(j + 1)).unwrap())
+        .collect();
+    let mut run = |i: usize| {
+        let mut args: [(&str, &Rat); 10] = std::array::from_fn(|j| (names[j], &fixed[j]));
+        let value = Rat::from_i64((i % 97 + 13) as i64);
+        let k = match name {
+            "product-two" => 2,
+            "product-tie" => 3,
+            "product-dense" => 10,
+            _ => 1,
+        };
+        for arg in &mut args[..k] {
+            arg.1 = &value;
+        }
+        match name {
+            "product-fraction" => args[0].1 = &fractions[i % 97],
+            "product-zero-held" => args[9].1 = &zero,
+            "product-zero-cross" if i % 2 == 0 => args[0].1 = &zero,
+            "product-zeros" => {
+                if i % 4 < 2 {
+                    args[8].1 = &zero;
+                }
+                if (1..=2).contains(&(i % 4)) {
+                    args[9].1 = &zero;
+                }
+            }
+            "product-rotate" => {
+                args[0].1 = &fixed[0];
+                args[i % 10].1 = &value;
+            }
+            _ => {}
+        }
+        #[cfg(not(feature = "plans"))]
+        let result = {
+            let mut t =
+                lovelace_symbolics::substitute(&tree, args[0].0, &Expr::Num(args[0].1.clone()));
+            for &(s, v) in &args[1..] {
+                t = lovelace_symbolics::substitute(&t, s, &Expr::Num(v.clone()));
+            }
+            t
+        };
+        #[cfg(feature = "plans")]
+        let result = Expr::Num(plan.evaluate(&args).unwrap());
+        Value::Symbolic(result)
+    };
+    measure(name, &mut run);
 }
 
 // All versions start with the same expanded polynomial. Vary one input

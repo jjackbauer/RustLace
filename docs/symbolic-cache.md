@@ -87,6 +87,9 @@ For recurring numeric inputs, [phase 11](incremental-evaluation.md) adds
 [Phase 12](adaptive-execution.md) chooses the execution mode on each update
 and reuses cached totals for sparsely changing sums.
 
+[Phase 13](incremental-products.md) updates long products and handles changes
+to and from zero factors.
+
 ### Phase 10 benchmark
 
 Use separate worktrees of main at `4bb7f31` and phase 9 at `fd67fe8`.

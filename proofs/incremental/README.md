@@ -118,3 +118,63 @@ h = 0. Scanning operands, allocating values and differences in operand
 size still affect measured time.
 
 See the [phase 12 measurements](../../docs/adaptive-execution.md).
+
+## Phase 13 products
+
+[Products.lean](Products.lean) uses the phase 12 fold and replacement
+loop. The model assumes exact, associative and commutative multiplication,
+a unit distinct from zero, no zero divisors and cancellation by a nonzero
+factor. It covers exact rational arithmetic. It does not assume division
+by zero has a useful value. Run the following from this folder.
+
+```sh
+out=$(mktemp -d)
+export LEAN_PATH="$out"
+lean -DwarningAsError=true -o "$out/Incremental.olean" Incremental.lean
+lean -DwarningAsError=true -o "$out/Adaptive.olean" Adaptive.lean
+lean -DwarningAsError=true Products.lean
+```
+
+### Correctness
+
+- **zero_iff** and **safe_divisors** show that a product vanishes exactly
+  when it contains a zero, and a nonzero old product permits division by
+  every old occurrence. **seeded_fold** connects the specification to
+  multiplication from the first operand.
+- **replace_nonzero** and **ratio_correct** handle an arbitrary list of
+  old/new pairs. Dividing out an old factor and multiplying in its
+  replacement preserves the intended product at every step.
+  **update_correct** combines that rule with a zero test and a fresh
+  product fallback. **replacement_count** counts changed occurrences.
+- **factor_out**, **recover_cofactor** and **reuse_cofactor** separate one
+  position from the remaining factors. A cached product of the remaining
+  factors stays valid across any change to that position, including
+  transitions through zero, as long as the other factors stay fixed.
+- **zero_loses_information** and **no_total_only_update** explain the
+  recovery requirement. For instance, 0 × 3 and 0 × 5 both give zero.
+  Replacing 0 by 1 must return 3 in one case and 5 in the other. An
+  updater receiving only the old total and the old/new factor values
+  cannot distinguish these cases.
+
+### Profitability
+
+Let n count all factor occurrences, k the changed occurrences, M the cost
+of a multiplication, D the cost of a division and H the extra bookkeeping.
+All costs are nonnegative integers in the same units. The baseline uses
+n − 1 multiplications for a nonempty product.
+
+| Result | Strict saving condition |
+|---|---|
+| **ratio_pays** | k(D + M) + H < (n − 1)M |
+| **policy_threshold** | 3k + 1 < n for D = 2, M = 1 and H = 0 |
+| **cofactor_pays** | H < (n − 2)M for an available cofactor and n ≥ 2 |
+| **zero_pays** | Testing for a zero costs less than (n − 1)M |
+| **cofactor_stream_pays** | Setup + (r + z)H < r(n − 2)M for r nonzero and z zero outputs at one changing position |
+
+The stream comparison lets both strategies short-circuit zeros and
+cancels their shared costs. Only nonzero outputs save multiplications.
+The single zero comparison uses a baseline that visits all factors.
+The actual cost of exact division and multiplication varies with bit
+length and cancellation. The model neither fixes that ratio in hardware
+nor proves profitability for every stream. See the
+[phase 13 measurements](../../docs/incremental-products.md).

@@ -1,5 +1,6 @@
 //! A register per unique node. Edges point to later instructions, so taking
 //! the least pending index settles every changed parent before its consumers.
+mod product;
 use super::dag::{Node, Root};
 use crate::{Expr, Rat, cancel};
 use std::{
@@ -12,6 +13,7 @@ enum Op {
     Literal,
     Input,
     Fold(bool, Vec<usize>),
+    Product(usize, Vec<usize>),
     Power(usize, i64),
 }
 
@@ -21,7 +23,7 @@ impl Op {
         match self {
             Self::Input | Self::Literal => 0,
             Self::Power(..) => 2,
-            Self::Fold(_, args) => 1 + args.len(),
+            Self::Fold(_, args) | Self::Product(_, args) => 1 + args.len(),
         }
     }
 }
@@ -74,6 +76,7 @@ pub struct EvaluationPlan {
     // Old operands live only until the end of this update.
     previous: Vec<Option<Rat>>,
     touched: Vec<usize>,
+    products: product::Products,
     patched: usize,
     evaluated: usize,
     limbs: usize,
@@ -88,11 +91,9 @@ impl EvaluationPlan {
         let mut plan = Self::default();
         plan.emit(root, &mut HashMap::new())?;
         plan.queue.reserve(plan.slots.len());
-        if plan
-            .slots
-            .iter()
-            .any(|s| matches!(&s.op, Op::Fold(true, a) if a.len() >= 4))
-        {
+        if plan.slots.iter().any(|s| {
+            matches!(&s.op, Op::Fold(true, a) if a.len() >= 4) || matches!(s.op, Op::Product(..))
+        }) {
             plan.previous.resize_with(plan.slots.len(), || None);
             plan.touched.reserve(plan.slots.len());
         }
@@ -125,7 +126,12 @@ impl EvaluationPlan {
                     .iter()
                     .map(|a| self.emit(a, ids))
                     .collect::<Option<Vec<_>>>()?;
-                Op::Fold(matches!(root.as_ref(), Node::Add(_)), args)
+                let sum = matches!(root.as_ref(), Node::Add(_));
+                if !sum && args.len() >= 5 {
+                    Op::Product(self.products.allocate(), args)
+                } else {
+                    Op::Fold(sum, args)
+                }
             }
             Node::Pow(base, exp) => {
                 let Node::Leaf(e) = exp.as_ref() else {
@@ -140,7 +146,7 @@ impl EvaluationPlan {
         };
         let id = self.slots.len();
         let deps = match &op {
-            Op::Fold(_, args) => args.as_slice(),
+            Op::Fold(_, args) | Op::Product(_, args) => args.as_slice(),
             Op::Power(i, _) => std::slice::from_ref(i),
             _ => &[],
         };
@@ -174,12 +180,25 @@ impl EvaluationPlan {
         self.patched
     }
 
+    /// Products updated via cached cofactors or guarded exact division.
+    pub fn last_patched_products(&self) -> usize {
+        self.products.patched
+    }
+
+    /// Long products resolved by a zero factor on the last attempt.
+    pub fn last_zero_products(&self) -> usize {
+        self.products.zeros
+    }
+
     /// Same binding rules as Graph::evaluate. Failed runs invalidate the
     /// working state. Large intermediate values are released after use.
     pub fn evaluate(&mut self, bindings: &[(&str, &Rat)]) -> Option<Rat> {
         self.evaluated = 0;
         self.swept = false;
         self.patched = 0;
+        self.products.patched = 0;
+        self.products.zeros = 0;
+        self.products.recovered = false;
         if cancel::check()
             || bindings
                 .iter()
@@ -192,7 +211,8 @@ impl EvaluationPlan {
         for i in self.touched.drain(..) {
             self.previous[i] = None;
         }
-        if result.is_none() || self.limbs > 8192 {
+        if result.is_none() || self.limbs + self.products.limbs > 8192 {
+            self.products.clear();
             self.ready = false;
             self.policy = Policy::default();
             self.queue.clear();
@@ -237,6 +257,10 @@ impl EvaluationPlan {
         let value = match &self.slots[i].op {
             Op::Input | Op::Literal => return Some(()),
             Op::Power(j, k) => get(*j).pow_i64(*k)?,
+            Op::Product(id, args) => {
+                self.products
+                    .evaluate(*id, args, &self.slots, &self.previous, get(i), FULL)?
+            }
             Op::Fold(true, args)
                 if !FULL
                     && args.len() >= 4
@@ -325,8 +349,13 @@ impl EvaluationPlan {
                 work += self.slots[i].op.work();
                 self.execute::<false>(i)?;
             }
-            // A structural visit count misses savings inside patched sums.
-            if predict && self.patched == 0 {
+            // A structural visit count misses savings inside sums and products.
+            if predict
+                && self.patched == 0
+                && self.products.patched == 0
+                && self.products.zeros == 0
+                && !self.products.recovered
+            {
                 self.policy
                     .record(changed, work + self.evaluated + 1, self.full_work);
             }
