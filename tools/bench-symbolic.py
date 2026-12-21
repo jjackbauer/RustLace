@@ -34,7 +34,8 @@ codegen-units = 1
 def compare(bins, cache=False):
     samples = [{} for _ in bins]
     signatures = {}
-    for i in range(9):
+    runs = 12 if len(bins) == 4 else 9
+    for i in range(runs):
         for j in range(len(bins)):
             k = (i + j) % len(bins)
             for row in subprocess.check_output([bins[k]], text=True).splitlines():
@@ -43,11 +44,13 @@ def compare(bins, cache=False):
                     raise ValueError(f"{name}: {signatures[name]} != {result}")
                 samples[k].setdefault(name, []).append(int(ns))
     labels = ["main", "phase14" if cache else "phase6"] if len(bins) == 3 else ["main"]
-    print("case", *(s + "_ns" for s in labels), "phase15_ns" if cache else "phase7_ns", *("vs_" + s for s in labels))
+    if len(bins) == 4:
+        labels = ["main", "phase14", "phase15"]
+    print("case", *(s + "_ns" for s in labels), "phase16_ns" if cache else "phase7_ns", *("vs_" + s for s in labels))
     if not signatures:
         raise ValueError("no samples")
     for name in signatures:
-        if any(len(s.get(name, [])) != 9 for s in samples):
+        if any(len(s.get(name, [])) != runs for s in samples):
             raise ValueError(f"missing samples for {name}")
         times = [median(s[name]) for s in samples]
         print(name, *times, *(round(t / times[-1], 3) for t in times[:-1]))
@@ -57,8 +60,8 @@ if __name__ == "__main__":
     cache = sys.argv[1:2] == ["--cache"]
     if cache:
         del sys.argv[1]
-    if len(sys.argv) not in (2, 3):
-        raise SystemExit("usage: python tools/bench-symbolic.py [--cache] <main-checkout> [previous-checkout]")
+    if len(sys.argv) not in (2, 3) and not (cache and len(sys.argv) == 4):
+        raise SystemExit("usage: python tools/bench-symbolic.py [--cache] <main-checkout> [phase14-checkout] [phase15-checkout]")
     paths = [Path(arg).resolve() for arg in sys.argv[1:]] + [ROOT]
     with tempfile.TemporaryDirectory() as tmp:
         compare([build(repo, Path(tmp) / str(i), i != 0, cache) for i, repo in enumerate(paths)], cache)

@@ -96,6 +96,9 @@ to a group of product positions, including changes behind a zero.
 [Phase 15](adaptive-groups.md) resizes recurring groups and validates
 older cofactors against the current values of the other factors.
 
+[Phase 16](bounded-policy.md) limits unsuccessful history probes and
+periodically retries after falling back to ordinary group updates.
+
 ### Phase 10 benchmark
 
 Use separate worktrees of main at `4bb7f31` and phase 9 at `fd67fe8`.

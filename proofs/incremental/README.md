@@ -283,3 +283,40 @@ These theorems do not predict future activity, validate the Rust
 implementation or assign hardware timings. See the
 [policy and benchmark](../../docs/adaptive-groups.md) for the engineering
 choices and their measured consequences.
+
+## Phase 16 bounded history probes
+
+[BoundedPolicy.lean](BoundedPolicy.lean) uses only Std. Run
+`lean -DwarningAsError=true BoundedPolicy.lean` in this directory.
+
+For each product, count unsuccessful probes U, validated restorations H,
+and fallbacks F. An unsuccessful probe here means any history decision
+other than restoration, including a useful widening or a new admission.
+The initial reserve is 480. Charge 15 per unsuccessful probe, leave it
+unchanged on a restoration and earn one on a fallback. A stale snapshot
+can forfeit the rest. For every prefix, **reserve** proves
+
+    15 U + remaining ≤ 480 + F.
+
+Thus **probe_bound** gives U ≤ 30 + floor((U + F)/16). With no hits,
+U + F is the total number of eligible misses. **tight** and **attainable**
+show the bound can be reached after 32 probes and after any number of
+additional full cycles of 480 skips and 32 probes.
+
+**preserved** and **refines** relate the two-mode model to this accounting.
+The model encodes a positive counter n as n − 1. Each mode transition
+preserves the counter range and extends a valid trace. The Rust counters
+use n directly. This is a model proof with separate Rust tests.
+
+Let N = U + F + H. If routing and other overhead cost at most G per
+opportunity, unsuccessful probes cost at most P extra, and each
+restoration saves at least D net of its lookup, **pays** gives a
+sufficient condition for strict improvement over the chosen baseline.
+
+    D H > G N + P (30 + floor((U + F)/16))
+
+**overhead** bounds the excess cost under the same assumptions with
+D = 0. Costs of changes that persist beyond a decision must be included
+in these charges. The unconditional result bounds probe counts. It gives
+no unconditional bound on elapsed time or arbitrary-precision arithmetic.
+See the [implementation and measurements](../../docs/bounded-policy.md).

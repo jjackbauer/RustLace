@@ -5,6 +5,40 @@ use super::{Rat, Register, size};
 const WINDOW: usize = 16;
 const MAX_LIMBS: usize = 2048;
 
+// The reserve in BoundedPolicy.lean is 15 * remaining probes while
+// exploring and 480 - remaining skips during fallback. A full sweep
+// invalidates cached values but cannot mint a new exploration budget.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Policy {
+    Probe(u8),
+    Fallback(u16),
+}
+
+impl Policy {
+    pub(super) const START: Self = Self::Probe(32);
+
+    pub(super) fn allowed(&mut self) -> bool {
+        match *self {
+            Self::Probe(_) => return true,
+            Self::Fallback(1) => *self = Self::START,
+            Self::Fallback(n) => *self = Self::Fallback(n - 1),
+        }
+        false
+    }
+
+    pub(super) fn charge(&mut self, decision: &Decision) {
+        let Self::Probe(n) = *self else {
+            unreachable!()
+        };
+        *self = match decision {
+            Decision::Restore(_) => return,
+            Decision::Stale => Self::Fallback(480),
+            _ if n == 1 => Self::Fallback(480),
+            _ => Self::Probe(n - 1),
+        };
+    }
+}
+
 struct Entry {
     mask: u64,
     complement: Box<[Rat]>,
@@ -18,12 +52,12 @@ pub(super) struct History {
     cursor: usize,
     entries: Vec<Entry>,
     replace: usize,
-    cooldown: usize,
     pub(super) limbs: usize,
 }
 
 pub(super) enum Decision {
     Ordinary,
+    Stale,
     Widen(u64, u64),
     Restore(Rat),
     Admit,
@@ -73,10 +107,6 @@ impl History {
                 return Decision::Widen(union, prev);
             }
         }
-        if self.cooldown > 0 {
-            self.cooldown -= 1;
-            return Decision::Ordinary;
-        }
         let base = if exiting { n - 1 } else { miss(n, mask) };
         if !repeated || width(mask) + 1 >= base {
             return Decision::Ordinary;
@@ -85,13 +115,7 @@ impl History {
             if outside(args, slots, mask).eq(entry.complement.iter()) {
                 return Decision::Restore(entry.value.clone());
             }
-            // Repeating locations with drifting complements can otherwise
-            // cause perpetual snapshot allocation. Forget and sample again.
-            self.entries.clear();
-            self.limbs = 0;
-            self.replace = 0;
-            self.cooldown = 8 * WINDOW;
-            return Decision::Ordinary;
+            return Decision::Stale;
         }
         Decision::Admit
     }

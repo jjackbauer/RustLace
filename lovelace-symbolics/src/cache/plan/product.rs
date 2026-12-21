@@ -2,7 +2,7 @@
 //! cofactor and the current values of a group of mutable occurrences.
 mod history;
 use super::{Rat, Register, cancel, size};
-use history::{Decision, History};
+use history::{Decision, History, Policy};
 
 /// The left side includes the stable cofactor. Right is nonempty and
 /// excludes the left positions. Both products are invalidated at zero.
@@ -53,6 +53,7 @@ struct Group {
     fixed: Option<Rat>,
     split: Option<Box<Split>>,
     subset: u64,
+    policy: Policy,
     history: Option<Box<History>>,
 }
 
@@ -117,6 +118,7 @@ impl Products {
             fixed: None,
             split: None,
             subset: 0,
+            policy: Policy::START,
             history: None,
         });
         self.groups.len() - 1
@@ -177,6 +179,13 @@ impl Products {
             }
         }
         debug_assert!(changes > 0);
+        // A stable singleton needs neither history nor a subset check.
+        if covered && g.count == 1 && g.zeros == 0 {
+            self.prepared |= old.is_zero();
+            self.hits += 1;
+            self.patched += 1;
+            return Some(g.fixed.as_ref()?.mul(get(args[g.first])));
+        }
         if !covered || g.zeros != 0 {
             g.discard_split(&mut self.limbs);
         }
@@ -235,16 +244,23 @@ impl Products {
             && mask != 0
             && 2 * changes < args.len()
             && (!old.is_zero() || 2 * g.count >= args.len())
+            && g.policy.allowed()
         {
             let h = g.history.get_or_insert_with(Default::default);
             let before = h.limbs;
             let decision = h.choose(args, slots, mask, old.is_zero());
-            self.history_limbs = self.history_limbs - before + h.limbs;
-            self.limbs = self.limbs - before + h.limbs;
+            g.policy.charge(&decision);
+            // Drop stale snapshots and avoid retaining history through a
+            // fallback interval. The active cofactor has separate ownership.
+            if matches!(g.policy, Policy::Fallback(_)) {
+                self.history_limbs -= before;
+                self.limbs -= before;
+                g.history = None;
+            }
             match decision {
-                Decision::Ordinary => {}
+                Decision::Ordinary | Decision::Stale => {}
                 Decision::Widen(union, right) => {
-                    if union != right {
+                    if mask & right == 0 {
                         g.split = Some(Box::new(Split {
                             left: union ^ right,
                             right,
@@ -261,6 +277,7 @@ impl Products {
                     covered = true;
                     self.restored += 1;
                 }
+                Decision::Admit if g.history.is_none() => {}
                 Decision::Admit => {
                     g.select(mask);
                     admit = true;
@@ -393,6 +410,7 @@ mod tests {
         }
         assert_eq!(p.last_regrouped_products(), 1);
         assert_eq!(p.products.groups[0].count, 3);
+        assert!(p.products.groups[0].split.is_none());
         for k in 7..=8 {
             v[2] = Rat::from_i64(k);
             check(&mut p, &v);
@@ -458,6 +476,74 @@ mod tests {
         assert_eq!(p.evaluate(&[]), None);
         assert_eq!(p.products.limbs, 0);
         assert!(p.products.groups[0].history.is_none());
+    }
+
+    #[test]
+    fn unpaid_probe_bound_is_tight_and_survives_resets() {
+        let mut p = plan(&NAMES);
+        let mut probes = 0;
+        for n in 1..=2048 {
+            let g = &mut p.products.groups[0];
+            if g.policy.allowed() {
+                g.policy.charge(&Decision::Ordinary);
+                probes += 1;
+            }
+            assert!(probes <= 30 + n / 16);
+            if n % 512 == 32 {
+                assert_eq!(probes, 30 + n / 16);
+            }
+            if n % 11 == 0 {
+                p.products.clear();
+            }
+        }
+        assert_eq!(probes, 128);
+    }
+
+    #[test]
+    fn drifting_complements_skip_961_of_1024_history_lookups() {
+        let mut p = plan(&NAMES);
+        let mut v = std::array::from_fn(|_| Rat::one());
+        check(&mut p, &v);
+        let mut skipped = 0;
+        for i in 0..1024 {
+            let before = p.products.groups[0].policy;
+            v[i % 10] = Rat::from_i64(i as i64 + 2);
+            check(&mut p, &v);
+            assert_ne!(before, p.products.groups[0].policy);
+            assert_eq!(p.last_restored_cofactors(), 0);
+            if matches!(before, Policy::Fallback(_)) {
+                assert!(p.products.groups[0].history.is_none());
+                skipped += 1;
+            }
+        }
+        assert_eq!(skipped, 961);
+    }
+
+    #[test]
+    fn stale_history_falls_back_then_recovers_on_rotation() {
+        let mut p = plan(&NAMES);
+        let mut v = std::array::from_fn(|_| Rat::one());
+        check(&mut p, &v);
+        for i in 0..21 {
+            v[i % 10] = Rat::from_i64(i as i64 + 2);
+            check(&mut p, &v);
+        }
+        assert_eq!(p.products.groups[0].policy, Policy::Fallback(480));
+        for i in 0..480 {
+            v[(i + 1) % 10] = Rat::from_i64(i as i64 + 100);
+            check(&mut p, &v);
+            assert!(p.products.groups[0].history.is_none());
+        }
+        assert_eq!(p.products.groups[0].policy, Policy::START);
+        let mut restored = 0;
+        for i in 0..100 {
+            let mut values = v.clone();
+            values[(i + 1) % 10] = Rat::from_i64(i as i64 + 700);
+            check(&mut p, &values);
+            restored += p.last_restored_cofactors();
+        }
+        assert!(restored >= 78);
+        assert!(matches!(p.products.groups[0].policy, Policy::Probe(_)));
     }
 
     #[test]
