@@ -20,7 +20,7 @@ elementary functions `Exp`/`Log`/`Sin`/`Cos`/`Tan`/`Asin`/`Acos`/`Atan`/`Sinh`/`
 scalar `Abs`/`Sign`/`Floor`/`Ceil`, `Min`/`Max`, the six comparisons and `Select`
 ([`lovelace-lang/src/mathir.rs`](../../lovelace-lang/src/mathir.rs), enum at lines 39-110).
 
-It contributes **5** of the engine's 134 builtins, all with category `Compilation`, and is declared
+It contributes **5** of the engine's 136 builtins, all with category `Compilation`, and is declared
 by 5 `module: "MathIR"` descriptors in
 [`lovelace-lang/src/registry.rs`](../../lovelace-lang/src/registry.rs). Here
 `category` and family happen to coincide — that is a coincidence, not the rule: the Symbolics family
@@ -44,12 +44,12 @@ Tests that cover it:
 | Test module | Tests |
 | --- | --- |
 | `mathir_round54` | 13 |
-| `round97_tail` | 12 (incl. the 134-builtin registry count) |
+| `round97_tail` | 12 (incl. the 136-builtin registry count) |
 | `mathir_typing_round55` | 7 |
 | `round84_evalir_multi` | part of the `lovelace-lang` batches |
 
-`round97_tail` is where the published count is pinned: one static registry publishes 134 builtins,
-which is `44 core + 59 Symbolics + 5 MathIR + 16 DSP`.
+`round97_tail` is where the published count is pinned: one static registry publishes 136 builtins,
+which is `46 core + 59 Symbolics + 5 MathIR + 16 DSP + 10 Systems`.
 
 ## Inputs
 

@@ -1,6 +1,6 @@
 # Builtins
 
-The engine ships **134 builtins** in **12 categories**. This page is the catalogue: one table per
+The engine ships **136 builtins** in **12 categories**. This page is the catalogue: one table per
 category with each builtin's name, declared arity, and parameter names, followed by prose for the
 important families.
 
@@ -11,8 +11,8 @@ the current tree:
 cargo run -p lovelace-run -- --functions --function-limit 500
 ```
 
-The observed envelope reports `"total": 134`, `"returned": 134`, `"truncated": false`. The
-category counts below sum to 134.
+The observed envelope reports `"total": 136`, `"returned": 136`, `"truncated": false`. The
+category counts below sum to 136.
 
 ## Purpose
 
@@ -26,7 +26,7 @@ typed examples and common mistakes, use
 
 | Problem | Typical input kind | Result kind | Where to learn |
 |---|---|---|---|
-| Integer and exact decimal operations | [Natural / Integer / Real](values-and-types.md#numeric-kinds-and-widening) | Numeric scalar | [Numerics](#numerics-10) and [precision](precision-and-formatting.md) |
+| Integer and exact decimal operations | [Natural / Integer / Real](values-and-types.md#numeric-kinds-and-widening) | Numeric scalar | [Numerics](#numerics-12) and [precision](precision-and-formatting.md) |
 | Create, shape, broadcast and reduce data | [Vector / Array](values-and-types.md#vector-and-array) | Array, Vector or scalar | [Arrays](#arrays-23) and [array example](../how-to/use-libraries.md#arrays-distinguish-a-vector-from-a-matrix) |
 | Matrix multiplication, determinant, rank | [Array](values-and-types.md#vector-and-array) | Array or scalar | [Linear Algebra](#linear-algebra-8) and [linear system](../tutorials/linear-algebra.md) |
 | Algebra, differentiation and solving | [Symbolic](values-and-types.md#symbolic) | Symbolic, numeric or [Record](values-and-types.md#record) | [Symbolics](../extensions/symbolics.md) and [symbolic tutorial](../tutorials/symbolic.md) |
@@ -46,7 +46,7 @@ the relevant function's limitations.
 
 | Category | Builtins | Main families |
 |---|---:|---|
-| Numerics | 10 | integer predicates, `pi`/`e`, `sqrt`, `evalf`, `setprecision` |
+| Numerics | 12 | integer predicates, `pi`/`e`, `sqrt`, `evalf`, `setprecision` |
 | Symbolics | 40 | symbolic algebra, trigonometry, assumptions, domains, relations |
 | Arrays | 23 | construction, shape, reductions, element-wise helpers |
 | Linear Algebra | 8 | determinants, inverses, solves, rank, trace, symmetric eigensolver |
@@ -58,7 +58,7 @@ the relevant function's limitations.
 | Language | 1 | `plot` |
 | Systems | 10 | queueing, operational laws, open networks, exact MVA, bottlenecks, sweeps |
 | Optimization | 2 | expression optimization and its structured form |
-| **Total** | **134** | |
+| **Total** | **136** | |
 
 ## Inputs
 
@@ -92,16 +92,18 @@ or `InvalidOperation` / `DomainError` for a value that is outside the operation'
 
 Builtins are names, not values. `sqrt` without a call is an undefined variable, and a user
 function with the same name shadows the builtin because user functions are resolved first. The one
-static registry exposes all 134 names in every engine: `Engine::new()` is the only constructor and
+static registry exposes all 136 names in every engine: `Engine::new()` is the only constructor and
 there is no reduced or bare engine.
 
 ### Full catalogue
 
-#### Numerics (10 builtins)
+#### Numerics (12 builtins)
 
 | Name | Arity | Parameters |
 |---|---|---|
 | `abs` | 1 | x |
+| `digit` | 2-3 | value, position, divisor |
+| `digits` | 3-4 | value, position, count, divisor |
 | `divrem` | 2 | a, b |
 | `e` | 0-1 | digits |
 | `evalf` | 2 | f, digits |
@@ -297,7 +299,7 @@ structured record with its solver provenance.
 
 ## Outputs
 
-### Numerics (10)
+### Numerics (12)
 
 The numeric builtins preserve the exact representation where the operation has one and otherwise
 compute at the session's computation precision. A truncated result is precision-limited, and the
@@ -307,6 +309,8 @@ compute at the session's computation precision. A truncated result is precision-
 | Builtin | What it does |
 |---|---|
 | `abs(x)` | Absolute value; preserves Natural/Integer/Real, complex magnitude for Complex. |
+| `digit(value, position[, divisor])` | Exact decimal magnitude digit as a Natural. Units are at 0 and tenths at −1. |
+| `digits(value, position, count[, divisor])` | Exact Text of 1 to 1,000,000 consecutive digits toward the right, preserving zeros. |
 | `divrem(a, b)` | Quotient and remainder as a `DivRemResult` record. |
 | `e([digits])` | Euler's number at the requested precision (capped by the engine precision). |
 | `evalf(f, digits)` | Numerically evaluates a symbolic expression to `digits` decimal places (capped at 1000). |
@@ -546,7 +550,7 @@ non-error results are demonstrated in the Examples section.
   back with `re`, `im`, `conj` and `abs`.
 - **Builtins are names, not values.** `sqrt` cannot be passed as an argument or stored; a user
   function with the same name shadows the builtin because user functions resolve first.
-- **One static registry.** `Engine::new()` exposes all 134 builtins; the descriptor's `module`
+- **One static registry.** `Engine::new()` exposes all 136 builtins; the descriptor's `module`
   label groups a function for discovery and never gates it.
 - **Two caps bound the numeric surface.** `evalf` stops at 1000 decimal places, and `pi`/`e` stop at
   the engine computation precision; requesting more is a refusal, never a silently clamped answer.
@@ -554,6 +558,18 @@ non-error results are demonstrated in the Examples section.
   broadcasting; the catalogue contributes construction, shape, reductions and manipulation.
 
 ## Examples
+
+### Exact decimal access
+
+Use `digit(1, -1000000, 97)` to obtain 5 directly. The third argument supplies an integer
+divisor so the interpreter never has to expand the entire ratio first. The same convention
+puts the divisor fourth in `digits(1, -1, 6, 97)`, which returns the text `010309`.
+Both operands must be integers in this form and the divisor must be nonzero.
+
+Without a divisor, use an integer or an exact Real. An expression such as `1/97` may
+already have been truncated by the current computation budget. Both functions reject such
+inputs. Positions are signed 64-bit integers. The sign and decimal point consume no places.
+Missing leading and trailing places contribute zeros. See [measurements](../selective-arithmetic.md).
 
 ### Numerics examples
 

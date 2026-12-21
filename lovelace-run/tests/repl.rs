@@ -18,7 +18,7 @@ fn help_overview() -> String {
         "Categories:",
         "  Language         1 function(s)",
         "  Arrays           23 function(s)",
-        "  Numerics         10 function(s)",
+        "  Numerics         12 function(s)",
         "  Symbolics        40 function(s)",
         "  Calculus         10 function(s)",
         "  Solving          4 function(s)",

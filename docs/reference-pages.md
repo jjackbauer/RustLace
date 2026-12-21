@@ -31,7 +31,7 @@ means adding a row here in the same change.
 
 | Page | Surface | Why it is in scope |
 |---|---|---|
-| `docs/language/builtins.md` | the 134 engine builtins | The callable language catalogue: every builtin's name, arity, parameters and result, dispatched by `Engine::call`. |
+| `docs/language/builtins.md` | the 136 engine builtins | The callable language catalogue: every builtin's name, arity, parameters and result, dispatched by `Engine::call`. |
 | `docs/extensions/dsp.md` | 16 DSP builtins | Callable from every script: `fft`, `dft`, `filter`, `noise` and the rest of the DSP family. |
 | `docs/extensions/mathir.md` | 5 Compilation builtins | Callable from every script: `lower`, `compile`, `compile_full`, `evalir`, `evalir_batch` lower and evaluate kernels. |
 | `docs/extensions/symbolics.md` | 59 Symbolics builtins | Callable from every script: the `diff`/`solve`/`simplify` family, the largest builtin family in the engine. |

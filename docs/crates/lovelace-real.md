@@ -76,6 +76,13 @@ from the representation: printing two digits of an exact `1/3` does not make the
 `inexact` marker is provenance, not an error bound (see the
 [editorial guide](../editorial.md#the-four-kinds-of-claim)).
 
+### Repeating decimal lookup
+
+`Real::from_fraction` scans the first 32 remainder states, then indexes them by exact
+natural value. It checks the precision cap before looking up the next state.
+For 1/97 a budget of 96 yields a precision-limited result and 97 yields an exact period
+of length 96. See [selective arithmetic](../selective-arithmetic.md).
+
 ## Errors
 
 - `div` returns `None` on a zero divisor.

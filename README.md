@@ -117,7 +117,7 @@ $ cargo run -p lovelace-run -- --eval "1/3"
 {"artifacts":[],"elapsed":"407.1 µs",...,"result":{"display":"0.(3)","kind":"Real",...,"typed":"0.(3) (Real)"},...}
 
 $ cargo run --release -p lovelace-corpus
-corpus: 232 passed, 0 failed, 232 total
+corpus: 234 passed, 0 failed, 234 total
 
 $ cargo test -p lovelace-desktop
 test result: ok. <passed> passed; 0 failed; <ignored> ignored; <measured> measured; <filtered> filtered out; finished in <time>
@@ -199,8 +199,8 @@ On Linux, CI runs the same `--gui-selftest` and the desktop suite under `xvfb-ru
 code is machine-checked there without a display; CI does not open or capture a window, and the
 Linux frame in `docs/images` was captured separately on WSLg.
 
-The corpus is the yardstick: `parity/corpus/lang.json` (112 records), `parity/corpus/symbolics.json` (103),
-and `parity/corpus/systems.json` (17), for 232 records at this revision. A missing
+The corpus is the yardstick: `parity/corpus/lang.json` (114 records), `parity/corpus/symbolics.json` (103),
+and `parity/corpus/systems.json` (17), for 234 records at this revision. A missing
 corpus file is exit code 2, never a pass. Run the gate in release: on this host the debug binary
 overflows its main-thread stack at `lang/061`, while the release build of the same sources passes the full corpus.
 

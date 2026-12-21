@@ -53,6 +53,8 @@ pub mod transcendental;
 #[cfg(test)]
 mod fast_path_tests;
 #[cfg(test)]
+mod long_period;
+#[cfg(test)]
 mod lreal_tests;
 #[cfg(test)]
 mod rational_conversion_tests;
@@ -667,7 +669,10 @@ impl Real {
         }
         // Stored fractional digits; the opening zero run is NOT stored (it is scale).
         let mut digits: Vec<u8> = Vec::new();
-        let mut seen: Vec<(Nat, usize)> = Vec::new();
+        // A short scan keeps small periods cheap. Once promoted, lookup is
+        // expected constant time in the number of previous remainders.
+        let mut short = Vec::<Nat>::new();
+        let mut indexed = None;
         let mut rem = r;
         let mut period_start: i64 = -1;
         let mut period_len: i64 = 0;
@@ -689,12 +694,29 @@ impl Real {
             } else if position >= max_digits {
                 break;
             }
-            if let Some((_, idx)) = seen.iter().find(|(v, _)| *v == rem) {
-                period_start = *idx as i64;
-                period_len = (position - *idx) as i64;
+            // Check the cap above BEFORE looking for a repeated state.
+            const SCAN_LIMIT: usize = 32;
+            let previous = if position < SCAN_LIMIT {
+                let found = short.iter().position(|r| r == &rem);
+                if found.is_none() {
+                    short.push(rem.clone());
+                }
+                found
+            } else {
+                let index = indexed.get_or_insert_with(|| {
+                    short
+                        .drain(..)
+                        .enumerate()
+                        .map(|(i, r)| (r.to_limbs(), i))
+                        .collect::<std::collections::HashMap<_, _>>()
+                });
+                index.insert(rem.to_limbs(), position)
+            };
+            if let Some(idx) = previous {
+                period_start = idx as i64;
+                period_len = (position - idx) as i64;
                 break;
             }
-            seen.push((rem.clone(), position));
             let scaled = rem.mul(&Nat::from_u64(10));
             let (d, nr) = scaled.div_rem(den)?;
             rem = nr;

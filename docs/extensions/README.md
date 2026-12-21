@@ -1,6 +1,6 @@
 # Library families
 
-RustLace ships five statically compiled builtin families on top of a 44-builtin core. They are not
+RustLace ships five statically compiled builtin families on top of a 46-builtin core. They are not
 extensions, plugins or loadable modules: every family is compiled into `lovelace-lang`, every
 descriptor is present in `Engine::new()`, and the one static dispatcher answers all of them. This
 directory documents each family: what it contributes, what it refuses, worked examples, and its
@@ -25,10 +25,10 @@ used by the examples. For syntax and exhaustive argument names, consult the
 | Symbolics (`Symbolics`) | 59 | `Symbolics` 40, `Calculus` 10, `Solving` 4, `Optimization` 2, `Introspection` 2, `Numerics` 1 | [symbolics.md](symbolics.md) |
 | MathIR (`MathIR`) | 5 | `Compilation` | [mathir.md](mathir.md) |
 | Systems (`Systems`) | 10 | `Systems` | [systems.md](systems.md) |
-| Core (`Core`) | 44 | `Arrays` 23, `Numerics` 9, `Linear Algebra` 8, `Introspection` 3, `Language` 1 | — |
+| Core (`Core`) | 46 | `Arrays` 23, `Numerics` 11, `Linear Algebra` 8, `Introspection` 3, `Language` 1 | — |
 
-`44 + 16 + 59 + 5 + 10 = 134`, which is exactly what `lovelace-run --functions` reports
-(`total: 134`) and what the execution envelope's `functions` array contains.
+`46 + 16 + 59 + 5 + 10 = 136`, which is exactly what `lovelace-run --functions` reports
+(`total: 136`) and what the execution envelope's `functions` array contains.
 
 ## The `module` field
 
@@ -46,7 +46,7 @@ pub module: &'static str,
 | Symbolics | `"Symbolics"` | 59 |
 | DSP | `"DSP"` | 16 |
 | MathIR | `"MathIR"` | 5 |
-| Core | `"Core"` | 44 |
+| Core | `"Core"` | 46 |
 
 Two facts about how it is used:
 

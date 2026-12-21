@@ -900,6 +900,22 @@
    "script": "matrix_rank([[1,2,3],[2,4,6]])",
    "kind": "value",
    "text": "1 (Integer)"
+  },
+  {
+   "id": "lang/113",
+   "doc": "docs/language/builtins.md",
+   "heading": "Numerics",
+   "script": "digit(1,-1000000,97)",
+   "kind": "value",
+   "text": "5 (Natural)"
+  },
+  {
+   "id": "lang/114",
+   "doc": "docs/language/builtins.md",
+   "heading": "Numerics",
+   "script": "digits(1,-1,6,97)",
+   "kind": "value",
+   "text": "010309"
   }
  ]
 }

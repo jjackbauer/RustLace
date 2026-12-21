@@ -18,7 +18,7 @@ Every value it produces is a `Value::Symbolic` holding a canonical expression fr
 `x*2 + 3*x` is `5*x`, and `x + 0` is `x`. There is no floating point anywhere in the path; the
 numeric bridge `evalf` produces exact `Real` decimal expansions, not doubles.
 
-It contributes **59** of the engine's 134 builtins. It is declared by the `module` field in
+It contributes **59** of the engine's 136 builtins. It is declared by the `module` field in
 [`lovelace-lang/src/registry.rs`](../../lovelace-lang/src/registry.rs): 59 `module: "Symbolics"`
 descriptors.
 

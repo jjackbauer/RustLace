@@ -15,7 +15,7 @@ language behaviour.
 
 ### Public surface
 
-- `Engine` and its methods: `new` (all 134 builtins), `eval`, `eval_with_output`,
+- `Engine` and its methods: `new` (all 136 builtins), `eval`, `eval_with_output`,
   `eval_with_budget`, `set_precision`/`precision`,
   `set_display_precision`/`display_precision`, `set_plot_dir`, `set_cancel_after`/`set_cancel_flag`,
   `set_progress_sink`, `format`/`format_typed`, `variables`/`variable_values`, `functions`,
@@ -32,6 +32,12 @@ language behaviour.
 
 `lovelace-nat`, `lovelace-int`, `lovelace-real`, `lovelace-array`, `lovelace-json`,
 `lovelace-symbolics`.
+
+### Exact digit access
+
+The Core builtins [digit and digits](../language/builtins.md#exact-decimal-access) accept
+exact numeric values or integer operands supplied separately. `digit` returns a Natural.
+`digits` returns Text to retain leading zeros.
 
 ## Outputs
 
@@ -78,7 +84,7 @@ published by the runner.
   access to an engine rather than sharing one across threads.
 - **Cancellation is cooperative.** `set_cancel_after`/`set_cancel_flag` stop a run only where a
   kernel polls (`cancel::poll`/`check`); a deadline cannot interrupt arbitrary code.
-- **One static registry.** `Engine::new()` exposes all 134 builtins; the registry descriptor's
+- **One static registry.** `Engine::new()` exposes all 136 builtins; the registry descriptor's
   `module` label groups a function for discovery and is never consulted by the dispatcher. There is
   no loader, no enabled-family set and no run-time registration.
 - **Builtin-level caps remain.** `evalf` stops at 1000 decimal places and `pi`/`e` stop at the engine

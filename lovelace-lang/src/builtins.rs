@@ -1409,6 +1409,99 @@ pub fn call(
                 None => Err(divide_by_zero()),
             }
         }
+        "digit" | "digits" => {
+            let single = name == "digit";
+            let invalid = |index: usize, requirement: &str| {
+                LangError::coded(
+                    format!(
+                        "{name}(): argument {index} must be {requirement}; got {}.",
+                        args[index - 1].kind_name()
+                    ),
+                    pos,
+                    "InvalidArgument",
+                    "TypeMismatch",
+                )
+            };
+            let position =
+                exact_integer_argument(name, "position", 2, &args[1], CountBounds::Unbounded)?;
+            let count = if single {
+                1
+            } else {
+                let n = exact_integer_argument(name, "count", 3, &args[2], CountBounds::Positive)?;
+                if n > 1_000_000 {
+                    return Err(LangError::coded(
+                        format!("{name}(): argument 3 (count) must be at most 1000000; got {n}."),
+                        pos,
+                        "InvalidArgument",
+                        "TypeMismatch",
+                    ));
+                }
+                n as usize
+            };
+            let explicit = args.get(if single { 2 } else { 3 });
+            let (num, den) = match (&args[0], explicit) {
+                (Value::Real(r), None) if r.is_exact() => r.to_rational(),
+                (v, divisor) => {
+                    let num = as_int(v).ok_or_else(|| invalid(1, if explicit.is_some() {"an integer numerator"} else {"an exact numeric value (pass integer numerator and divisor separately for long periods)"}))?;
+                    let den = match divisor {
+                        None => Nat::from_u64(1),
+                        Some(d) => as_int(d)
+                            .ok_or_else(|| invalid(args.len(), "an integer divisor"))?
+                            .magnitude()
+                            .clone(),
+                    };
+                    (num, den)
+                }
+            };
+            if den.is_zero() {
+                return Err(divide_by_zero());
+            }
+            if single && position >= 0 {
+                let index = usize::try_from(position).unwrap_or(usize::MAX);
+                let digit = num
+                    .magnitude()
+                    .quotient_digit(&den, index)
+                    .ok_or_else(divide_by_zero)?;
+                return Ok(Value::Natural(Nat::from_u64(u64::from(digit))));
+            }
+            let mut result = String::with_capacity(count);
+            if position >= 0 {
+                let whole = num.magnitude().div_rem(&den).ok_or_else(divide_by_zero)?.0;
+                let bytes = whole.as_decimal_str().as_bytes();
+                for i in 0..(position as u64 + 1).min(count as u64) {
+                    poll(i)?;
+                    let index = position as u64 - i;
+                    let digit = if index < bytes.len() as u64 {
+                        bytes[bytes.len() - 1 - index as usize]
+                    } else {
+                        b'0'
+                    };
+                    result.push(char::from(digit));
+                }
+            }
+            if result.len() < count {
+                let offset = if position < 0 {
+                    position.unsigned_abs() - 1
+                } else {
+                    0
+                };
+                let tail = num
+                    .magnitude()
+                    .fractional_digits(&den, offset)
+                    .ok_or_else(divide_by_zero)?;
+                for (i, d) in tail.take(count - result.len()).enumerate() {
+                    poll(i as u64)?;
+                    result.push(char::from(b'0' + d));
+                }
+            }
+            if single {
+                Ok(Value::Natural(Nat::from_u64(
+                    (result.as_bytes()[0] - b'0') as u64,
+                )))
+            } else {
+                Ok(Value::Text(result))
+            }
+        }
         "divrem" => {
             arity(2)?;
             let real_kind = |v: &Value| matches!(v, Value::Real(_));

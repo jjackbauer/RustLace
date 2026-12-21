@@ -175,8 +175,8 @@ service time or think time therefore survives `sys_station → sys_open → sys_
 
 ## Corpus
 
-`parity/corpus/lang.json` holds 112 records (100 value, 10 error, 1 prints, 1 plot) extracted from the
-C# language reference, `parity/corpus/symbolics.json` holds 103 records, and
+`parity/corpus/lang.json` holds 114 records (102 value, 10 error, 1 prints, 1 plot). Three cover RustLace rank and digit access. The other 111 come from the
+C# language reference. `parity/corpus/symbolics.json` holds 103 records, and
 `parity/corpus/systems.json` holds 17 records from the RustLace Systems reference. Each record is
 `{id, doc, heading, script, kind, text}`; `kind` ∈ value | error | prints | plot. The gate reads
 `<repository root>/parity/corpus/*.json` from `CARGO_MANIFEST_DIR`, so it runs from any working

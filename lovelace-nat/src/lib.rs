@@ -8,6 +8,8 @@
 
 pub(crate) mod bz;
 pub mod digit_store;
+mod selective;
+pub use selective::{PreparedDivisor, QuotientDigitPlan};
 pub(crate) mod newton;
 pub(crate) mod ntt;
 

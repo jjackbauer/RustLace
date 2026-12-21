@@ -42,7 +42,7 @@ v0.7.1. On the v0.7.1 desktop, `sys_mm1(8, 10).exact_values.utilization` fails w
 that do not read `exact_values` are unaffected. Use a build of this tree until a release contains
 the change.
 
-It contributes **10** of the engine's 134 builtins, all in the `Systems` category, and is declared
+It contributes **10** of the engine's 136 builtins, all in the `Systems` category, and is declared
 by ten `module: "Systems"` descriptors in
 [`lovelace-lang/src/registry.rs`](../../lovelace-lang/src/registry.rs). The adapter that parses
 records and builds results is

@@ -200,9 +200,9 @@ fn dxstructuredresultstests_linsolvefull_singularsystem_reportsstatusnotthrow() 
 fn hyperbolicbuiltinsandnegativeintegerpowerstests_builtincount_includesthethreehyperbolicfunctions()
  {
     // The one static registry publishes every family at once: the reference's Symbolics + MathIR
-    // count plus the RustLace-only `eig_sym` core builtin and the DSP descriptors. There is no
+    // count plus the RustLace-only `eig_sym` core builtin, digit accessors and the DSP descriptors. There is no
     // loaded-plugin set to subtract, so the total is the registry length.
-    assert_eq!(134, crate::registry::BUILTINS.len());
+    assert_eq!(136, crate::registry::BUILTINS.len());
     for name in ["asinh", "acosh", "atanh"] {
         let info = crate::registry::find(name).unwrap_or_else(|| panic!("{name} is registered"));
         assert_eq!("Symbolics", info.module);

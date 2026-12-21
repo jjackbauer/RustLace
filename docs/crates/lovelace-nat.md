@@ -30,6 +30,16 @@ with `LOVELACE_THREADS`, and the NTT crossover with `LOVELACE_NTT_THRESHOLD`
 
 None. It is the base of `lovelace-int`, `lovelace-real` and everything above them.
 
+### Selective arithmetic
+
+`Nat::fractional_digits(&den, offset)` returns an infinite iterator of exact decimal
+digits after skipping `offset` fractional places. Take a bounded prefix. For an exact
+integer quotient digit, `Nat::quotient_digit(&den, position)` counts from the units place.
+Both return `None` for a zero divisor. `PreparedDivisor::new(&den, width)` takes a maximum
+dividend width in 64-bit limbs and reuses a lower reciprocal. Wider inputs use ordinary
+division. `QuotientDigitPlan::new(base, width, &den, position)` instead measures width in
+base digits and queries a stable digit source. See [examples and timings](../selective-arithmetic.md).
+
 ## Outputs
 
 `add`, `mul`, `pow`, `factorial` and `mul_pow10` return `Nat`; `sub` and `div_rem` return
