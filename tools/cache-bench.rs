@@ -160,6 +160,15 @@ fn main() {
     ] {
         product::<10>(name);
     }
+    for name in ["binding-ordered10", "binding-sparse10"] {
+        product::<10>(name);
+    }
+    for name in ["binding-ordered32", "binding-sparse32"] {
+        product::<32>(name);
+    }
+    for name in ["binding-ordered64", "binding-sparse64", "binding-dense64", "binding-reverse64"] {
+        product::<64>(name);
+    }
     for name in ["product-drift32", "product-drift64", "product-steady64"] {
         if name == "product-drift32" {
             product::<32>(name);
@@ -190,6 +199,32 @@ fn product<const N: usize>(name: &str) {
         graph.compile().unwrap()
     };
     let fixed: [Rat; N] = std::array::from_fn(|j| Rat::from_i64(j as i64 + 2));
+    #[cfg(feature = "bindings")]
+    if name.starts_with("binding-") && name != "binding-reverse64" {
+        // Both optimized APIs use the plan's order. Charge caller work to
+        // build the submitted vector, but compile the layout once per stream.
+        let order: Vec<_> = plan.input_names()
+            .map(|s| names.iter().position(|&t| t == s).unwrap()).collect();
+        let index = plan.input_index(names[0]).unwrap();
+        let initial: [&Rat; N] = std::array::from_fn(|j| &fixed[order[j]]);
+        plan.evaluate_ordered(&initial).unwrap();
+        let ordered = name.starts_with("binding-ordered");
+        measure(name, &mut |i| {
+            let value = Rat::from_i64((i % 97 + 13) as i64);
+            let result = if ordered {
+                let mut values = initial;
+                values[index] = &value;
+                plan.evaluate_ordered(&values)
+            } else if name == "binding-dense64" {
+                let changes: [(usize, &Rat); N] = std::array::from_fn(|j| (j, &value));
+                plan.evaluate_changes(&changes)
+            } else {
+                plan.evaluate_changes(&[(index, &value)])
+            };
+            Value::Symbolic(Expr::Num(result.unwrap()))
+        });
+        return;
+    }
     let zero = Rat::zero();
     let fractions: Vec<_> = (2..99)
         .map(|j| Rat::from_i64(-j).div(&Rat::from_i64(j + 1)).unwrap())
@@ -213,6 +248,7 @@ fn product<const N: usize>(name: &str) {
         let mut args: [(&str, &Rat); N] = std::array::from_fn(|j| (names[j], &fixed[j]));
         let value = Rat::from_i64((i % 97 + 13) as i64);
         let k = match name {
+            "binding-dense64" => N,
             "product-two" => 2,
             "product-tie" => 3,
             "product-dense" => 10,
@@ -240,6 +276,7 @@ fn product<const N: usize>(name: &str) {
                 for a in &mut args[5..] { a.1 = &wide; }
             }
             "product-stable1024" => args[9].1 = &wide,
+            "binding-reverse64" => args.reverse(),
             "product-fraction" => args[0].1 = &fractions[i % 97],
             "product-zero-held" => args[9].1 = &zero,
             "product-zero-cross" if i % 2 == 0 => args[0].1 = &zero,

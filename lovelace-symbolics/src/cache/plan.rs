@@ -1,8 +1,10 @@
 //! A register per unique node. Edges point to later instructions, so taking
 //! the least pending index settles every changed parent before its consumers.
+mod bindings;
 mod product;
 use super::dag::{Node, Root};
 use crate::{Expr, Rat, cancel};
+use bindings::Batch;
 use std::{
     cmp::Reverse,
     collections::{BinaryHeap, HashMap},
@@ -69,6 +71,7 @@ struct Register {
 pub struct EvaluationPlan {
     slots: Vec<Register>,
     inputs: Vec<(String, usize)>,
+    layout: Vec<usize>,
     queue: BinaryHeap<Reverse<usize>>,
     ready: bool,
     policy: Policy,
@@ -209,6 +212,10 @@ impl EvaluationPlan {
     /// Same binding rules as Graph::evaluate. Failed runs invalidate the
     /// working state. Large intermediate values are released after use.
     pub fn evaluate(&mut self, bindings: &[(&str, &Rat)]) -> Option<Rat> {
+        self.evaluate_batch(Batch::Named(bindings))
+    }
+
+    fn evaluate_batch(&mut self, batch: Batch<'_>) -> Option<Rat> {
         self.evaluated = 0;
         self.swept = false;
         self.patched = 0;
@@ -218,15 +225,11 @@ impl EvaluationPlan {
         self.products.prepared = false;
         self.products.restored = 0;
         self.products.regrouped = 0;
-        if cancel::check()
-            || bindings
-                .iter()
-                .enumerate()
-                .any(|(i, (s, _))| bindings[..i].iter().any(|(t, _)| s == t))
-        {
-            return None;
-        }
-        let result = self.update(bindings);
+        let result = if cancel::check() {
+            None
+        } else {
+            self.update(batch)
+        };
         for i in self.touched.drain(..) {
             self.previous[i] = None;
         }
@@ -330,14 +333,18 @@ impl EvaluationPlan {
         Some(())
     }
 
-    fn update(&mut self, bindings: &[(&str, &Rat)]) -> Option<Rat> {
+    fn update(&mut self, batch: Batch<'_>) -> Option<Rat> {
+        let count = self.prepare(batch)?;
         let tracked = self.inputs.len() <= 64;
         let mut changed = 0u64;
         let mut sign_flip = false;
-        for k in 0..self.inputs.len() {
-            let (name, i) = &self.inputs[k];
-            let &(_, v) = bindings.iter().find(|(s, _)| *s == name)?;
-            let i = *i;
+        for j in 0..count {
+            let (k, v) = match batch {
+                Batch::Named(args) => (j, args[self.layout[j]].1),
+                Batch::Ordered(values) => (j, values[j]),
+                Batch::Changes(changes) => changes[j],
+            };
+            let i = self.inputs[k].1;
             let old = &self.slots[i].value;
             if self.ready && old == v {
                 continue;

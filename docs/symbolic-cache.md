@@ -105,6 +105,9 @@ the unchanged product on eligible misses.
 [Phase 18](incremental-costs.md) maintains the same cost estimates
 from changed operand positions.
 
+[Phase 19](compiled-bindings.md) reuses validated name layouts and adds
+ordered vectors and sparse updates to compiled evaluation plans.
+
 ### Phase 10 benchmark
 
 Use separate worktrees of main at `4bb7f31` and phase 9 at `fd67fe8`.

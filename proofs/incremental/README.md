@@ -424,3 +424,55 @@ the summary wins strictly in this accounting exactly when
 
 In this last formula S denotes a cost. Full refreshes and other costs
 must be accounted for consistently. See [measurements](../../docs/incremental-costs.md).
+
+## Phase 19 compiled bindings and change-driven evaluation
+
+[Bindings.lean](Bindings.lean) imports Incremental. From this directory run
+
+```sh
+out=$(mktemp -d)
+export LEAN_PATH="$out"
+lean -DwarningAsError=true -o "$out/Incremental.olean" Incremental.lean
+lean -DwarningAsError=true Bindings.lean
+```
+
+A layout maps each required input to a position in a caller's vector.
+**exists_layout** characterizes validity by uniqueness of all supplied
+names and coverage of every required one. **lookup** proves the selected
+value agrees with any matching position. **reuse** proves that validating
+the mapped names suffices when every supplied position is covered.
+Extra names require separate duplicate checks. **ordered** gives
+equivalence for any evaluator on input vectors when the vector follows
+the validated order.
+
+**exact_iff** and **list_exact** characterize when a sparse assignment
+reconstructs a complete target state. Each written value must equal
+its target and each omitted value must be unchanged. **absent** and
+**present** connect unique-key lists to partial maps. **missing_change**
+gives a witness to state disagreement if a change is omitted. The final
+expression may still coincide, for example when another factor is zero.
+
+**evaluate** combines reconstruction with the earlier propagation
+theorem. With topological order, consistent cached gates and unchanged
+dependencies at skipped gates, the affected program gives the same
+state as executing every gate on the complete refresh. The intermediate
+target contains fresh inputs and the old gate registers. The theorem
+assumes validated input indices, a valid baseline and a correct schedule.
+Rust tests cover the API checks and invalidation behavior.
+
+**quadratic** and **permutation_cost** count exactly n² name comparisons
+in the old path for a valid complete permutation. Duplicate checking
+uses n(n−1)/2 and searching the n positions uses n(n+1)/2. These are
+comparisons, independent of how many bytes a comparison inspects.
+
+**pays** gives the first profitable call count for setup I, baseline B
+and steady cost F, assuming F < B. It is floor(I/(B−F)) + 1.
+**sparse_pays** allows variable batch sizes. For t calls with K total
+submitted assignments, fixed cost H per call, and U per assignment,
+sparse binding wins exactly when
+
+    I + K U < t (B − H).
+
+All costs must use common units. Any work done to discover changes must
+be charged to the sparse side. Only identical downstream costs cancel.
+See [API and measurements](../../docs/compiled-bindings.md).
