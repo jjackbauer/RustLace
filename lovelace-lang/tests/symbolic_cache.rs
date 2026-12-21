@@ -45,3 +45,31 @@ fn warm_calls_still_execute_argument_code_and_validate_types() {
         assert!(e.eval("diff(f,1)").is_err());
     }
 }
+
+#[test]
+fn nested_graph_calls_follow_live_bindings_and_preserve_side_effects() {
+    let mut e = Engine::new();
+    e.eval(r#"x=symbol("x"); y=symbol("y"); f=(x+1)^4; func tap(v){print(v);return v}"#)
+        .unwrap();
+    for _ in 0..5 {
+        let v = e.eval("subs(expand(f),x,2)").unwrap();
+        assert_eq!(e.format_typed(&v), "81 (Symbolic)");
+    }
+    for k in [3, 4, 2] {
+        e.set_variable("k", Value::Symbolic(Expr::num(k)));
+        let v = e.eval("subs(expand(f),x,k)").unwrap();
+        assert_eq!(e.format_typed(&v), format!("{} (Symbolic)", (k + 1).pow(4)));
+    }
+    e.eval("subs(expand(f),x,tap(3))").unwrap();
+    assert_eq!(e.take_output(), ["3"]);
+    let v = e.eval("f=(x+2)^4; subs(expand(f),x,2)").unwrap();
+    assert_eq!(e.format_typed(&v), "256 (Symbolic)");
+    for _ in 0..4 {
+        let v = e.eval("subs(diff(f,x),x,3)").unwrap();
+        assert_eq!(e.format_typed(&v), "500 (Symbolic)");
+        let v = e.eval("diff(subs(f,x,y),x)").unwrap();
+        assert_eq!(e.format_typed(&v), "0 (Symbolic)");
+    }
+    assert!(e.eval("diff(expand(f),1)").is_err());
+    assert!(e.eval("subs(expand(f),x)").is_err());
+}

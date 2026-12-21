@@ -22,6 +22,7 @@ pub mod display_format;
 pub mod docs_sync;
 pub mod evaluation_boundary;
 pub mod fixed_dsp;
+mod graph_plan;
 pub mod help;
 pub mod lexer;
 pub mod mathir;
@@ -1733,6 +1734,14 @@ impl Engine {
                 },
             },
             Expr::Call(name, args, pos) => {
+                if matches!(name.as_str(), "diff" | "subs" | "expand") {
+                    if let Some(result) = graph_plan::evaluate(self, name, args) {
+                        if lovelace_symbolics::cancel::observed() {
+                            return Err(cancelled_error());
+                        }
+                        return Ok(Value::Symbolic(result));
+                    }
+                }
                 // Plan only pure inputs. The regular call boundary still owns
                 // validation, cancellation, result provenance and cap notices.
                 if matches!(name.as_str(), "evalf" | "digit" | "digits") {

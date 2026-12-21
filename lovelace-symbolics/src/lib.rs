@@ -4078,6 +4078,56 @@ pub fn diff(e: &Expr, var: &str) -> Expr {
     diff_node(e, var, &mut |child| diff(child, var))
 }
 
+// Share the differentiation rules across tree and graph traversals.
+fn diff_product<T>(
+    factors: &[T],
+    value: impl Fn(&T) -> Expr,
+    recurse: &mut impl FnMut(&T) -> Expr,
+) -> Expr {
+    // Product rule, one factor at a time.
+    let mut acc = Expr::num(0);
+    for i in 0..factors.len() {
+        let d = recurse(&factors[i]);
+        if d == Expr::num(0) {
+            continue;
+        }
+        let mut product = d;
+        for (j, f) in factors.iter().enumerate() {
+            if j != i {
+                product = Expr::mul(product, value(f));
+            }
+        }
+        acc = Expr::add(acc, product);
+    }
+    acc
+}
+
+fn diff_power(exp: &Expr, base: impl FnOnce() -> Expr, derivative: impl FnOnce() -> Expr) -> Expr {
+    if let Expr::Num(n) = exp {
+        if n.denominator().to_decimal() == "1" {
+            let k = n.numerator().to_decimal().parse::<i64>().unwrap_or(0);
+            let inner = Expr::pow(base(), Expr::num(k - 1));
+            return Expr::mul(Expr::mul(Expr::num(k), inner), derivative());
+        }
+    }
+    Expr::num(0)
+}
+
+fn diff_chain(name: &str, u: &Expr, du: Expr) -> Expr {
+    let outer = match name {
+        "sin" => Expr::Fun("cos".to_string(), vec![u.clone()]),
+        "cos" => Expr::neg(Expr::Fun("sin".to_string(), vec![u.clone()])),
+        "exp" => Expr::Fun("exp".to_string(), vec![u.clone()]),
+        "log" => Expr::div(Expr::num(1), u.clone()),
+        "sqrt" => Expr::div(Expr::num(1), Expr::mul(Expr::num(2), Expr::sqrt(u.clone()))),
+        // d tan(u)/dx = cos(u)^-2 * u', the reference's DerivativeTemplate
+        // (Functions.cs Add("tan", ..., cos(a)^-2)).
+        "tan" => Expr::pow(Expr::Fun("cos".to_string(), vec![u.clone()]), Expr::num(-2)),
+        _ => return Expr::num(0),
+    };
+    Expr::mul(outer, du)
+}
+
 fn diff_node(e: &Expr, var: &str, recurse: &mut impl FnMut(&Expr) -> Expr) -> Expr {
     if cancel::check() {
         return e.clone();
@@ -4092,36 +4142,8 @@ fn diff_node(e: &Expr, var: &str, recurse: &mut impl FnMut(&Expr) -> Expr) -> Ex
             }
             acc
         }
-        Expr::Mul(factors) => {
-            // Product rule, one factor at a time.
-            let mut acc = Expr::num(0);
-            for i in 0..factors.len() {
-                let d = recurse(&factors[i]);
-                if d == Expr::num(0) {
-                    continue;
-                }
-                let mut product = d;
-                for (j, f) in factors.iter().enumerate() {
-                    if j != i {
-                        product = Expr::mul(product, f.clone());
-                    }
-                }
-                acc = Expr::add(acc, product);
-            }
-            acc
-        }
-        Expr::Pow(base, exp) => {
-            // d(u^n) = n*u^(n-1)*u'
-            if let Expr::Num(n) = exp.as_ref() {
-                if n.denominator().to_decimal() == "1" {
-                    let k = n.numerator().to_decimal().parse::<i64>().unwrap_or(0);
-                    let inner = Expr::pow((**base).clone(), Expr::num(k - 1));
-                    let du = recurse(base);
-                    return Expr::mul(Expr::mul(Expr::num(k), inner), du);
-                }
-            }
-            Expr::num(0)
-        }
+        Expr::Mul(factors) => diff_product(factors, Expr::clone, recurse),
+        Expr::Pow(base, exp) => diff_power(exp, || (**base).clone(), || recurse(base)),
         Expr::Fun(name, args) => {
             // A piecewise differentiates BRANCH BY BRANCH; the guards are conditions, not
             // functions of the differentiation variable, so they are carried unchanged.
@@ -4162,18 +4184,7 @@ fn diff_node(e: &Expr, var: &str, recurse: &mut impl FnMut(&Expr) -> Expr) -> Ex
             }
             let u = &args[0];
             let du = recurse(u);
-            let outer = match name.as_str() {
-                "sin" => Expr::Fun("cos".to_string(), vec![u.clone()]),
-                "cos" => Expr::neg(Expr::Fun("sin".to_string(), vec![u.clone()])),
-                "exp" => Expr::Fun("exp".to_string(), vec![u.clone()]),
-                "log" => Expr::div(Expr::num(1), u.clone()),
-                "sqrt" => Expr::div(Expr::num(1), Expr::mul(Expr::num(2), Expr::sqrt(u.clone()))),
-                // d tan(u)/dx = cos(u)^-2 * u', the reference's DerivativeTemplate
-                // (Functions.cs Add("tan", ..., cos(a)^-2)).
-                "tan" => Expr::pow(Expr::Fun("cos".to_string(), vec![u.clone()]), Expr::num(-2)),
-                _ => return Expr::num(0),
-            };
-            Expr::mul(outer, du)
+            diff_chain(name, u, du)
         }
         Expr::Div(u, v) => {
             // (u'v - uv') / v^2

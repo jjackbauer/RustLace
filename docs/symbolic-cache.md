@@ -36,6 +36,122 @@ or the engine revision. Existing standalone symbolic functions continue to
 work without persistent state. No entries are shared between engines or
 written to disk.
 
+## Phase 10 · Executing directly on a graph
+
+Consider `subs(expand(g),x,k)`. Once the engine has admitted the expansion,
+it reads that immutable graph directly. It substitutes k in the shared
+expansion of f once during the walk. All three functions use that result.
+The next k gets its own walk. If the same consumer recurs, a second
+observation can also admit its complete answer.
+
+The interpreter recognizes `diff` or `subs` consuming a cached `expand`,
+`diff` or `subs` call with named symbolic inputs. For standalone calls it can read
+hits without first copying the named expression. Standalone substitutions
+with a variable replacement use ordinary dispatch to avoid a second cache
+probe when that value changes. Variables
+are looked up in the current scope each time. Replacements on this path
+may be symbolic or integer bindings, or nonnegative integer literals
+that fit i64. Calls with user-defined functions, an active progress sink,
+unsupported arguments or a cache miss use ordinary dispatch.
+
+The symbolic walk memoizes shared non-leaf nodes for one transformation.
+It shares the tree kernel's product, power and unary chain rules. It still
+builds owned expressions for the public result, factors needed in a
+derivative and syntax-sensitive operations such as formal derivatives and
+piecewise guards. Expansion itself still uses the existing kernel on a miss.
+
+Each producer entry can retain one additional consumer answer. Reuse
+requires the same live graph root, variable, operation and replacement
+value. The extra answer has its own 256-unit allowance for parameters
+and graph storage, with the same 2,048-unit traversal cap as phase 9.
+Eviction releases the entry and its consumer together.
+
+### Rust API
+
+`SymbolicCache::expanded_graph`, `derivative_graph` and `substituted_graph`
+return an optional immutable `Graph` handle for an admitted result.
+`diff_graph` and `substitute_graph` accept that handle. Hosts can hold it
+through eviction or an engine cache clear. The nodes remain live until
+the last owner releases them. Use `Graph::expression()` for an owned tree.
+
+`Graph::evaluate` accepts bindings such as `&[("x", &a), ("y", &b)]` where
+a and b are exact rationals. It evaluates sums, products and nonnegative
+integer powers directly on the graph. It returns `None` for missing or
+duplicate bindings, unsupported nodes, power limits or cancellation.
+Numeric substitution uses this evaluator when all symbols are bound by
+one replacement. Partial substitutions keep symbolic terms.
+
+### Phase 10 benchmark
+
+Use separate worktrees of main at `4bb7f31` and phase 9 at `fd67fe8`.
+From the phase 10 checkout run the following on Linux with CPU 8 available.
+
+```sh
+taskset -c 8 python tools/bench-symbolic.py --cache ../baseline ../phase9
+```
+
+The [driver](../tools/cache-bench.rs) uses identical Engine calls on each
+checkout. It checks five sampled result signatures per workload, including
+typed display and tree structure with both lazy numeric representations
+populated. Times are median nanoseconds per operation over nine rotating
+release runs on an AMD EPYC 9V74, Rust 1.100.1, thin LTO, one codegen unit.
+Timed batches double until they take at least 15 ms. The final column
+reports an independent repeat of all nine runs. Ratios above one favor
+phase 10.
+
+| New workload | Script | Input pattern |
+|---|---|---|
+| diff-expanded | `diff(expand(f),x)` | Fixed |
+| diff-shared | `diff(expand(g),x)` | Fixed |
+| subs-shared | `subs(expand(g),x,y)` | Fixed |
+| changing-shared | `subs(expand(g),x,k)` | New k each call |
+| evaluate-expanded | `subs(expand(u),x,k)` | New k each call |
+| evaluate-derivative | `subs(diff(u,x),x,k)` | New k each call |
+| second-derivative | `diff(diff(g,x),y)` | Fixed |
+
+Here `u=(x+1)^8`. Fixed cases measure warm reuse including consumer
+answers. Changing cases include a host variable write and fresh execution
+on the retained graph. The remaining controls use the phase 8 and 9
+definitions below.
+
+| Workload | Main (ns) | Phase 9 (ns) | Phase 10 (ns) | vs main | vs phase 9 | Repeat vs phase 9 |
+|---|---:|---:|---:|---:|---:|---:|
+| diff-expanded | 1,619,761 | 21,555 | 11,366 | 142.509× | 1.896× | 2.004× |
+| diff-shared | 6,581,510 | 3,181,518 | 80,092 | 82.174× | 39.723× | 32.194× |
+| subs-shared | 4,594,198 | 802,752 | 17,936 | 256.144× | 44.756× | 38.857× |
+| changing-shared | 5,788,657 | 1,681,802 | 758,344 | 7.633× | 2.218× | 2.173× |
+| evaluate-expanded | 537,177 | 61,698 | 34,755 | 15.456× | 1.775× | 1.69× |
+| evaluate-derivative | 20,518 | 13,932 | 8,683 | 2.363× | 1.605× | 1.572× |
+| second-derivative | 315,934 | 21,314 | 16,209 | 19.491× | 1.315× | 1.274× |
+| warm-diff | 96,253 | 8,194 | 7,800 | 12.34× | 1.051× | 1.18× |
+| warm-expand | 1,202,326 | 17,062 | 17,247 | 69.712× | 0.989× | 0.981× |
+| shared-expansion | 4,059,247 | 52,371 | 51,903 | 78.208× | 1.009× | 0.989× |
+| mixed-stream | 201,565 | 105,634 | 105,217 | 1.916× | 1.004× | 1.043× |
+| warm-subs | 24,265 | 7,764 | 5,483 | 4.425× | 1.416× | 1.352× |
+| warm-jacobian | 913,488 | 77,087 | 79,419 | 11.502× | 0.971× | 0.976× |
+| unrelated | 96,343 | 8,599 | 7,400 | 13.019× | 1.162× | 1.114× |
+| changing-replacement | 9,640 | 9,009 | 8,404 | 1.147× | 1.072× | 1.109× |
+| large-independent | 31,147 | 24,744 | 24,109 | 1.292× | 1.026× | 0.993× |
+| changing-input | 133,591 | 119,318 | 109,025 | 1.225× | 1.094× | 1.075× |
+| unique-diff | 11,618 | 16,744 | 11,487 | 1.011× | 1.458× | 1.06× |
+| cold-cse | 168,718 | 176,901 | 158,680 | 1.063× | 1.115× | 1.153× |
+| cold-expand-cse | 4,057,669 | 1,856,889 | 1,790,808 | 2.266× | 1.037× | 1.069× |
+| warm-hessian | 161,331 | 17,878 | 17,607 | 9.163× | 1.015× | 1.029× |
+| cold-single | 72,132 | 78,738 | 79,113 | 0.912× | 0.995× | 0.945× |
+| numeric | 1,928 | 1,992 | 1,852 | 1.041× | 1.076× | 1.038× |
+
+For fixed shared substitution the first round measured 17.94 µs, down
+from 802.75 µs on phase 9. That gain includes reusing the final answer.
+When k changed on every call, the shared substitution took 758.34 µs
+instead of 1,681.80 µs. Both rounds showed a speedup above 2.1× in
+that case. Exact evaluation of the expanded univariate polynomial was
+1.69–1.78× faster than phase 9 across the two rounds.
+
+The warm Jacobian control took roughly 2–3% longer than phase 9 in both
+rounds. Standalone warm expansion was 1–2% slower. This change targets
+chained symbolic calls. Small differences on the shared host and cases
+where the two rounds disagree should be interpreted cautiously.
+
 ## Phase 9 · Adaptive admission and persistent expression DAGs
 
 The first request for an ordinary key records a fingerprint in a 256-slot
@@ -55,9 +171,9 @@ cache entries can own the same branch. Removing one root leaves the others
 valid. The index holds weak references and clears at 4,096 entries. Clearing
 the index can reduce future sharing but leaves live results intact.
 
-The interpreter and public Rust APIs still use owned `Expr` trees. A hit
-reconstructs a tree from the graph, preserving argument order and numeric
-kinds. This costs time even when no symbolic arithmetic runs. Graphs survive
+The public interpreter result still uses an owned `Expr` tree. Phase 9
+reconstructs one on every hit. Phase 10 can skip reconstruction between
+eligible operations while preserving argument order and numeric kinds. This costs time even when no symbolic arithmetic runs. Graphs survive
 across evaluations in one engine until eviction or an explicit cache clear.
 They are never serialized.
 
@@ -76,10 +192,10 @@ this expansion. Phase 9 can retain the entire result. Reproduce these counts
 with `cargo test -p lovelace-symbolics shared_expansion_fits -- --nocapture`.
 The node counts do not measure heap savings.
 
-### Phase 9 benchmark
+### Phase 9 historical benchmark
 
 Use worktrees at main `4bb7f31` and phase 8 `cb50f45`. Run the following
-from phase 9 on Linux with logical CPU 8 available.
+from phase 9 at `fd67fe8` on Linux with logical CPU 8 available.
 
 ```sh
 taskset -c 8 python tools/bench-symbolic.py --cache ../baseline ../phase8

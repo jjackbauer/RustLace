@@ -1,4 +1,4 @@
-//! Compare identical Engine calls across main, phase 8 and phase 9.
+//! Compare identical Engine calls across main, phase 9 and phase 10.
 use lovelace_lang::{Engine, Value};
 use lovelace_symbolics::Expr;
 use std::{
@@ -50,6 +50,13 @@ fn signature(v: &Value, hash: &mut DefaultHasher) {
 
 fn main() {
     for (name, source) in [
+        ("diff-expanded", "diff(expand(f),x)"),
+        ("diff-shared", "diff(expand(g),x)"),
+        ("subs-shared", "subs(expand(g),x,y)"),
+        ("changing-shared", "subs(expand(g),x,k)"),
+        ("evaluate-expanded", "subs(expand(u),x,k)"),
+        ("evaluate-derivative", "subs(diff(u,x),x,k)"),
+        ("second-derivative", "diff(diff(g,x),y)"),
         ("warm-diff", "diff(g,x)"),
         ("warm-expand", "expand(f)"),
         ("shared-expansion", "expand(g)"),
@@ -68,6 +75,9 @@ fn main() {
         ("numeric", "17+25"),
     ] {
         let mut engine = setup();
+        if name.starts_with("evaluate-") {
+            engine.eval("u=(x+1)^8").unwrap();
+        }
         if name == "large-independent" {
             engine.eval(r#"t=symbol("t");p=g+t^3"#).unwrap();
         }
@@ -84,7 +94,10 @@ fn main() {
             }
             if matches!(
                 name,
-                "unrelated"
+                "changing-shared"
+                    | "evaluate-expanded"
+                    | "evaluate-derivative"
+                    | "unrelated"
                     | "changing-replacement"
                     | "large-independent"
                     | "changing-input"

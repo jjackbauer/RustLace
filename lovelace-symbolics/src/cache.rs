@@ -1,8 +1,10 @@
 //! Bounded reuse of pure symbolic transformations. Keys describe evaluated
 //! values, never script text, mutable bindings, display strings or addresses.
 mod dag;
+mod execution;
 use crate::{Expr, Rat, cancel, dependencies, diff_node, expand_inner_node, substitute_node};
 use dag::{Pool, Root};
+pub use execution::Graph;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 const SLOTS: usize = 128;
@@ -29,6 +31,7 @@ struct Entry {
     replacement: Option<Root>,
     input: Root,
     output: Root,
+    continuation: execution::Continuation,
 }
 
 impl Entry {
@@ -91,6 +94,32 @@ fn inspect(e: &Expr, depth: usize, budget: &mut usize, var: &str, found: &mut bo
     }
 }
 
+fn prepare<'a>(e: &Expr, op: Operation<'a>) -> Option<(Operation<'a>, usize, u64)> {
+    let mut budget = BUDGET.saturating_sub(op.variable.len() / 32);
+    let mut found = false;
+    if matches!(
+        e,
+        Expr::Num(_) | Expr::Real(_) | Expr::Complex(_, _) | Expr::Sym(_)
+    ) || !inspect(e, 0, &mut budget, op.variable, &mut found)
+    {
+        return None;
+    }
+    let mut key = op;
+    if op.kind == Kind::Subs && !found {
+        key.variable = "";
+        key.replacement = None;
+    }
+    if let Some(r) = key.replacement {
+        if !inspect(r, 0, &mut budget, "", &mut false) {
+            return None;
+        }
+    }
+    let mut hash = DefaultHasher::new();
+    (key, e).hash(&mut hash);
+    let fingerprint = hash.finish();
+    Some((key, budget, fingerprint))
+}
+
 impl SymbolicCache {
     /// Discard retained inputs and outputs.
     pub fn clear(&mut self) {
@@ -146,28 +175,9 @@ impl SymbolicCache {
         if cancel::check() {
             return e.clone();
         }
-        let mut budget = BUDGET.saturating_sub(op.variable.len() / 32);
-        let mut found = false;
-        if matches!(
-            e,
-            Expr::Num(_) | Expr::Real(_) | Expr::Complex(_, _) | Expr::Sym(_)
-        ) || !inspect(e, 0, &mut budget, op.variable, &mut found)
-        {
+        let Some((key, budget, fingerprint)) = prepare(e, op) else {
             return uncached(e, op);
-        }
-        let mut key = op;
-        if op.kind == Kind::Subs && !found {
-            key.variable = "";
-            key.replacement = None;
-        }
-        if let Some(r) = key.replacement {
-            if !inspect(r, 0, &mut budget, "", &mut false) {
-                return uncached(e, op);
-            }
-        }
-        let mut hash = DefaultHasher::new();
-        (key, e).hash(&mut hash);
-        let fingerprint = hash.finish();
+        };
         let index = fingerprint as usize % SLOTS;
         if let Some(Some(entry)) = self.slots.get(index) {
             if entry.matches(key, e) {
@@ -182,7 +192,7 @@ impl SymbolicCache {
         // powers and replacement-independent branches may pay off during
         // this very walk. Give them an empty slot without evicting a resident.
         let priority = (nested && matches!(e, Expr::Pow(_, _)) && op.kind != Kind::Subs)
-            || (op.kind == Kind::Subs && !found);
+            || (op.kind == Kind::Subs && key.replacement.is_none());
         if self.recent.is_empty() {
             self.recent.resize(2 * SLOTS, 0);
         }
@@ -226,6 +236,7 @@ impl SymbolicCache {
                 replacement: key.replacement.map(|r| self.pool.intern(r)),
                 input: self.pool.intern(e),
                 output,
+                continuation: Default::default(),
             };
             if !cancel::check() {
                 if self.slots.is_empty() {
