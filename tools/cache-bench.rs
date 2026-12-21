@@ -1,4 +1,4 @@
-//! Compare identical Engine calls across main, phase 7 and phase 8.
+//! Compare identical Engine calls across main, phase 8 and phase 9.
 use lovelace_lang::{Engine, Value};
 use lovelace_symbolics::Expr;
 use std::{
@@ -13,10 +13,47 @@ fn setup() -> Engine {
     e
 }
 
+// Debug includes the lazy binary and decimal caches of Nat. Populate both
+// before comparing the exact tree, including child order and array shape.
+// This touches only sampled results, outside the timed region.
+fn normalize(e: &Expr) {
+    let rational = |r: &lovelace_symbolics::Rat| {
+        for n in [r.numerator().magnitude(), r.denominator()] {
+            let _ = n.limb_count();
+            let _ = n.to_decimal();
+        }
+    };
+    match e {
+        Expr::Num(r) => rational(r),
+        Expr::Complex(a, b) => {
+            rational(a);
+            rational(b);
+        }
+        Expr::Fun(_, args) | Expr::Add(args) | Expr::Mul(args) => args.iter().for_each(normalize),
+        Expr::Pow(a, b) | Expr::Div(a, b) | Expr::Rel(_, a, b) => {
+            normalize(a);
+            normalize(b);
+        }
+        Expr::Sym(_) | Expr::Real(_) => {}
+    }
+}
+
+fn signature(v: &Value, hash: &mut DefaultHasher) {
+    match v {
+        Value::Symbolic(e) => normalize(e),
+        Value::Array(a) => a.iter().for_each(|v| signature(v, hash)),
+        _ => {}
+    }
+    format!("{v:?}").hash(hash);
+    v.typed().hash(hash);
+}
+
 fn main() {
     for (name, source) in [
         ("warm-diff", "diff(g,x)"),
         ("warm-expand", "expand(f)"),
+        ("shared-expansion", "expand(g)"),
+        ("mixed-stream", "diff(g,x)"),
         ("warm-subs", "subs(g,x,2)"),
         ("warm-jacobian", "jacobian(fs,vars)"),
         ("unrelated", "diff(g,x)"),
@@ -35,6 +72,13 @@ fn main() {
             engine.eval(r#"t=symbol("t");p=g+t^3"#).unwrap();
         }
         let mut run = |i: usize| {
+            if name == "mixed-stream" {
+                // Each new derivative competes with the recurring derivative.
+                for j in 0..8 {
+                    engine.set_variable("k", Value::Symbolic(Expr::num((8 * i + j + 2) as i64)));
+                    black_box(engine.eval("diff((x+k)^3,x)").unwrap());
+                }
+            }
             if name.starts_with("cold") {
                 engine = setup();
             }
@@ -52,7 +96,7 @@ fn main() {
         };
         let mut hash = DefaultHasher::new();
         for i in [0, 1, 2, 99, 0] {
-            format!("{:?}", run(i)).hash(&mut hash);
+            signature(&run(i), &mut hash);
         }
         let mut n = 1;
         let mut start_index = 100;
