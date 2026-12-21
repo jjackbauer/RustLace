@@ -15,6 +15,44 @@ enum Op {
     Power(usize, i64),
 }
 
+impl Op {
+    // One visit and one read per operand, as in Incremental.work.
+    fn work(&self) -> usize {
+        match self {
+            Self::Input | Self::Literal => 0,
+            Self::Power(..) => 2,
+            Self::Fold(_, args) => 1 + args.len(),
+        }
+    }
+}
+
+// Only remember masks where a measured incremental pass cost at least
+// as much as a linear sweep in our model. Re-sample after seven sweeps.
+#[derive(Default)]
+struct Policy {
+    dense: [(u64, u8); 4],
+    next: usize,
+}
+
+impl Policy {
+    fn sweep(&mut self, mask: u64) -> bool {
+        for (key, remaining) in &mut self.dense {
+            if *key == mask && *remaining > 0 {
+                *remaining -= 1;
+                return true;
+            }
+        }
+        false
+    }
+
+    fn record(&mut self, mask: u64, forecast: usize, full: usize) {
+        if forecast >= full {
+            self.dense[self.next] = (mask, 7);
+            self.next = (self.next + 1) % self.dense.len();
+        }
+    }
+}
+
 struct Register {
     op: Op,
     users: Vec<usize>,
@@ -30,6 +68,13 @@ pub struct EvaluationPlan {
     inputs: Vec<(String, usize)>,
     queue: BinaryHeap<Reverse<usize>>,
     ready: bool,
+    policy: Policy,
+    full_work: usize,
+    swept: bool,
+    // Old operands live only until the end of this update.
+    previous: Vec<Option<Rat>>,
+    touched: Vec<usize>,
+    patched: usize,
     evaluated: usize,
     limbs: usize,
 }
@@ -43,6 +88,14 @@ impl EvaluationPlan {
         let mut plan = Self::default();
         plan.emit(root, &mut HashMap::new())?;
         plan.queue.reserve(plan.slots.len());
+        if plan
+            .slots
+            .iter()
+            .any(|s| matches!(&s.op, Op::Fold(true, a) if a.len() >= 4))
+        {
+            plan.previous.resize_with(plan.slots.len(), || None);
+            plan.touched.reserve(plan.slots.len());
+        }
         Some(plan)
     }
 
@@ -94,6 +147,7 @@ impl EvaluationPlan {
         for &i in deps {
             self.slots[i].users.push(id);
         }
+        self.full_work += op.work();
         self.limbs += size(&value);
         self.slots.push(Register {
             op,
@@ -110,10 +164,22 @@ impl EvaluationPlan {
         self.evaluated
     }
 
+    /// Whether the latest attempt selected a full pass (including initialization).
+    pub fn last_full_pass(&self) -> bool {
+        self.swept
+    }
+
+    /// Long sums updated by subtracting and replacing changed occurrences.
+    pub fn last_patched_sums(&self) -> usize {
+        self.patched
+    }
+
     /// Same binding rules as Graph::evaluate. Failed runs invalidate the
     /// working state. Large intermediate values are released after use.
     pub fn evaluate(&mut self, bindings: &[(&str, &Rat)]) -> Option<Rat> {
         self.evaluated = 0;
+        self.swept = false;
+        self.patched = 0;
         if cancel::check()
             || bindings
                 .iter()
@@ -123,8 +189,12 @@ impl EvaluationPlan {
             return None;
         }
         let result = self.update(bindings);
+        for i in self.touched.drain(..) {
+            self.previous[i] = None;
+        }
         if result.is_none() || self.limbs > 8192 {
             self.ready = false;
+            self.policy = Policy::default();
             self.queue.clear();
             self.limbs = 0;
             for slot in &mut self.slots {
@@ -138,26 +208,28 @@ impl EvaluationPlan {
         result
     }
 
-    fn write(&mut self, i: usize, value: Rat) {
-        let slot = &mut self.slots[i];
-        if self.ready && slot.value == value {
-            return;
-        }
-        self.limbs = self.limbs - size(&slot.value) + size(&value);
-        slot.value = value;
-        if self.ready {
-            let (prefix, later) = self.slots.split_at_mut(i + 1);
-            for &j in &prefix[i].users {
-                let consumer = &mut later[j - i - 1];
-                if !consumer.pending {
-                    consumer.pending = true;
-                    self.queue.push(Reverse(j));
-                }
+    fn enqueue_users(&mut self, i: usize) {
+        let (prefix, later) = self.slots.split_at_mut(i + 1);
+        for &j in &prefix[i].users {
+            let consumer = &mut later[j - i - 1];
+            if !consumer.pending {
+                consumer.pending = true;
+                self.queue.push(Reverse(j));
             }
         }
     }
 
-    fn execute(&mut self, i: usize) -> Option<()> {
+    fn store(&mut self, i: usize, value: Rat, remember: bool) {
+        let slot = &mut self.slots[i];
+        self.limbs = self.limbs - size(&slot.value) + size(&value);
+        let old = std::mem::replace(&mut slot.value, value);
+        if remember && !self.previous.is_empty() {
+            self.previous[i] = Some(old);
+            self.touched.push(i);
+        }
+    }
+
+    fn execute<const FULL: bool>(&mut self, i: usize) -> Option<()> {
         if cancel::check() {
             return None;
         }
@@ -165,6 +237,26 @@ impl EvaluationPlan {
         let value = match &self.slots[i].op {
             Op::Input | Op::Literal => return Some(()),
             Op::Power(j, k) => get(*j).pow_i64(*k)?,
+            Op::Fold(true, args)
+                if !FULL
+                    && args.len() >= 4
+                    && 2 * args.iter().filter(|&&j| self.previous[j].is_some()).count()
+                        < args.len() - 1 =>
+            {
+                // Every operand writes at most once in topological order.
+                // Repeated references contribute once per occurrence.
+                let mut acc = get(i).clone();
+                for &j in args {
+                    if let Some(old) = &self.previous[j] {
+                        if cancel::check() {
+                            return None;
+                        }
+                        acc = acc.sub(old).add(get(j));
+                    }
+                }
+                self.patched += 1;
+                acc
+            }
             Op::Fold(sum, args) => {
                 let mut terms = args.iter().map(|&j| get(j));
                 let mut acc = terms
@@ -181,28 +273,63 @@ impl EvaluationPlan {
             }
         };
         self.evaluated += 1;
-        self.write(i, value);
+        if FULL || self.slots[i].value != value {
+            self.store(i, value, !FULL);
+            if !FULL {
+                self.enqueue_users(i);
+            }
+        }
         Some(())
     }
 
     fn update(&mut self, bindings: &[(&str, &Rat)]) -> Option<Rat> {
+        let tracked = self.inputs.len() <= 64;
+        let mut changed = 0u64;
+        let mut sign_flip = false;
         for k in 0..self.inputs.len() {
             let (name, i) = &self.inputs[k];
             let &(_, v) = bindings.iter().find(|(s, _)| *s == name)?;
-            if !self.ready || &self.slots[*i].value != v {
-                self.write(*i, v.clone());
+            let i = *i;
+            let old = &self.slots[i].value;
+            if self.ready && old == v {
+                continue;
             }
+            if self.ready {
+                if tracked {
+                    changed |= 1 << k;
+                    // Opposite signs can leave even powers unchanged.
+                    sign_flip |= old.is_negative() != v.is_negative();
+                } else {
+                    self.enqueue_users(i);
+                }
+            }
+            self.store(i, v.clone(), self.ready);
         }
-        if self.ready {
-            while let Some(Reverse(i)) = self.queue.pop() {
-                self.slots[i].pending = false;
-                self.execute(i)?;
-            }
-        } else {
+        let predict = tracked && changed != 0 && !sign_flip;
+        self.swept = !self.ready || (predict && self.policy.sweep(changed));
+        if self.swept {
             for i in 0..self.slots.len() {
-                self.execute(i)?;
+                self.execute::<true>(i)?;
             }
             self.ready = true;
+        } else {
+            let mut bits = changed;
+            while bits != 0 {
+                let k = bits.trailing_zeros() as usize;
+                self.enqueue_users(self.inputs[k].1);
+                bits &= bits - 1;
+            }
+            let mut work = 0;
+            while let Some(Reverse(i)) = self.queue.pop() {
+                self.slots[i].pending = false;
+                work += self.slots[i].op.work();
+                self.execute::<false>(i)?;
+            }
+            // A structural visit count misses savings inside patched sums.
+            if predict && self.patched == 0 {
+                self.policy
+                    .record(changed, work + self.evaluated + 1, self.full_work);
+            }
         }
         if cancel::check() {
             return None;
@@ -219,6 +346,127 @@ mod tests {
 
     fn power(name: &str, exponent: i64) -> Expr {
         Expr::Pow(Box::new(Expr::sym(name)), Box::new(Expr::num(exponent)))
+    }
+
+    #[test]
+    fn patches_count_repeated_edges_and_discard_old_values() {
+        let x = Expr::sym("x");
+        let mut terms = vec![x.clone(), x, Expr::sym("y")];
+        terms.extend((1..=4).map(Expr::num));
+        let sum = Expr::Add(terms);
+        let mut p = EvaluationPlan::build(&Pool::default().intern(&sum)).unwrap();
+        let half = Rat::one().div(&Rat::from_i64(2)).unwrap();
+        let one = Rat::one();
+        for (n, expected) in [(1, 0), (2, 1), (3, 1), (-2, 1)] {
+            let v = Rat::from_i64(n).mul(&half);
+            assert_eq!(
+                p.evaluate(&[("x", &v), ("y", &one)]),
+                Some(Rat::from_i64(n + 11))
+            );
+            assert_eq!(p.last_patched_sums(), expected);
+            assert!(p.previous.iter().all(Option::is_none));
+        }
+        assert_eq!(p.evaluate(&[("x", &half)]), None);
+        assert!(p.previous.iter().all(Option::is_none));
+        assert_eq!(
+            p.evaluate(&[("x", &half), ("y", &one)]),
+            Some(Rat::from_i64(12))
+        );
+        assert!(p.last_full_pass());
+        assert_eq!(
+            p.evaluate(&[("x", &one), ("y", &half)]),
+            Some(Rat::from_i64(12).add(&half))
+        );
+        // Three occurrences cost six replacements, tying the full fold.
+        assert_eq!(p.last_patched_sums(), 0);
+    }
+
+    #[test]
+    fn nested_sums_match_fresh_evaluation_across_mode_changes() {
+        let inner = Expr::Add((1..=6).map(|k| power("x", k)).collect());
+        let e = Expr::Add(vec![
+            inner.clone(),
+            inner,
+            Expr::sym("y"),
+            power("y", 2),
+            power("y", 3),
+            power("y", 4),
+            power("y", 5),
+        ]);
+        let mut p = EvaluationPlan::build(&Pool::default().intern(&e)).unwrap();
+        for i in 0..128 {
+            let x = Rat::from_i64(i % 13 - 6).div(&Rat::from_i64(3)).unwrap();
+            let y = Rat::from_i64(if i % 16 < 8 { i % 7 } else { 4 });
+            let terms =
+                |r: &Rat, n| (1..=n).fold(Rat::zero(), |s, k| s.add(&r.pow_i64(k).unwrap()));
+            let a = terms(&x, 6);
+            assert_eq!(
+                p.evaluate(&[("x", &x), ("y", &y)]),
+                Some(a.add(&a).add(&terms(&y, 5)))
+            );
+        }
+    }
+
+    #[test]
+    fn policy_separates_masks_and_resamples_after_seven_sweeps() {
+        let e = Expr::Add(vec![Expr::sym("x"), power("y", 2), power("y", 3)]);
+        let mut p = EvaluationPlan::build(&Pool::default().intern(&e)).unwrap();
+        let mut check = |x, y, full, count| {
+            let got = p.evaluate(&[("y", &Rat::from_i64(y)), ("x", &Rat::from_i64(x))]);
+            assert_eq!(got, Some(Rat::from_i64(x + y * y + y * y * y)));
+            assert_eq!((p.last_full_pass(), p.last_evaluated()), (full, count));
+        };
+        check(1, 1, true, 3);
+        check(2, 2, false, 3);
+        for i in 3..10 {
+            check(i, i, true, 3);
+            check(i + 100, i, false, 1);
+            check(i + 100, i, false, 0);
+        }
+        check(10, 10, false, 3);
+        check(11, 11, true, 3);
+        check(12, -11, false, 3);
+    }
+
+    #[test]
+    fn same_mask_can_become_sparse_and_recover() {
+        let product = Expr::Mul(vec![Expr::sym("x"), Expr::sym("y")]);
+        let e = Expr::Add(
+            (2..7)
+                .map(|k| Expr::Pow(Box::new(product.clone()), Box::new(Expr::num(k))))
+                .collect(),
+        );
+        let mut p = EvaluationPlan::build(&Pool::default().intern(&e)).unwrap();
+        let mut check = |x, y| {
+            let got = p.evaluate(&[("x", &Rat::from_i64(x)), ("y", &Rat::from_i64(y))]);
+            assert_eq!(
+                got,
+                Some(Rat::from_i64((2..7).map(|k| (x * y).pow(k)).sum()))
+            );
+            (p.last_full_pass(), p.last_evaluated())
+        };
+        check(1, 1);
+        assert_eq!(check(2, 1), (false, 7));
+        check(2, 0);
+        for x in 3..10 {
+            assert_eq!(check(x, 0), (true, 7));
+        }
+        assert_eq!(check(10, 0), (false, 1));
+        assert_eq!(check(11, 0), (false, 1));
+    }
+
+    #[test]
+    fn wider_plans_keep_incremental_propagation() {
+        let names: Vec<_> = (0..65).map(|i| format!("x{i}")).collect();
+        let e = Expr::Add(names.iter().map(|name| power(name, 2)).collect());
+        let mut p = EvaluationPlan::build(&Pool::default().intern(&e)).unwrap();
+        let one = Rat::one();
+        let two = Rat::from_i64(2);
+        let mut args: Vec<_> = names.iter().map(|s| (s.as_str(), &one)).collect();
+        assert_eq!(p.evaluate(&args), Some(Rat::from_i64(65)));
+        args[64].1 = &two;
+        assert_eq!(p.evaluate(&args), Some(Rat::from_i64(68)));
+        assert_eq!(p.last_evaluated(), 2);
     }
 
     #[test]

@@ -65,3 +65,56 @@ The Lean model assumes successful pure operations. It does not verify
 the Rust compiler, heap scheduling, arithmetic kernel, resource limits
 or cancellation. The [implementation and measurements](../../docs/incremental-evaluation.md)
 cover those engineering decisions separately.
+
+## Phase 12 break-even analysis
+
+[Adaptive.lean](Adaptive.lean) imports the phase 11 model. To check both
+files from this folder with Lean 4.33.1, run the following commands.
+
+```sh
+out=$(mktemp -d)
+lean -DwarningAsError=true -o "$out/Incremental.olean" Incremental.lean
+LEAN_PATH="$out" lean -DwarningAsError=true Adaptive.lean
+```
+
+**partition_work** partitions a program into scheduled and skipped gates.
+Every gate contributes one visit plus its operand count to exactly one
+side. **pays** gives a strict break-even criterion. If F is full work,
+S scheduled work and H the additional cost of incremental execution,
+then S + H < F exactly when H is smaller than the skipped work.
+Shared costs cancel. **stream_pays** sums this identity across updates
+and charges any incremental setup premium once. Total savings must exceed
+that premium plus all update overheads. In this model H may depend on
+the schedule. The result requires consistent units throughout.
+
+**adaptive_correct** proves that either choice yields the same register
+state under the ordering and cache hypotheses of **propagate**.
+**dense_threshold** instantiates the decision for the estimate used by
+RustLace. Charging one unit per scheduled gate plus one per update favors
+a full pass when skipped work is at most that charge. Those weights are
+an engineering estimate. The theorem proves the comparison for those
+weights, without assigning a time to a gate.
+
+**prediction_bound** compares a decision with the cheaper path given an
+exact full cost and a forecast of incremental cost. Excess cost is at
+most the absolute forecast error plus selection cost. Probing and forced
+paths are outside this bound. **cycle_pays** evaluates the chosen sampling
+interval under stationary costs. After one incremental observation and
+seven sweeps, seven times the per-call saving must exceed setup plus eight
+decisions to beat always running incrementally. **stale_cost** bounds the
+penalty for up to seven stale sweeps at fixed costs. It does not bound
+how many times the workload can change.
+
+**patch_correct** and **patch_fold** prove replacement of changed terms
+in a cached sum using exact addition and subtraction. The proof inducts
+over old/new operand pairs. It moves each subtraction through the prefix,
+cancels the old term, then folds the replacement into that prefix.
+**left_total** connects the recursive specification to a left fold.
+**patch_count** counts two operations per changed occurrence, including
+repeated references. **patch_pays** gives the threshold for a sum with
+n terms, k changed occurrences and h extra operation units. Updating
+wins exactly when 2k + h + 1 < n. Rust compares arithmetic counts with
+h = 0. Scanning operands, allocating values and differences in operand
+size still affect measured time.
+
+See the [phase 12 measurements](../../docs/adaptive-execution.md).

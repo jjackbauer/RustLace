@@ -119,13 +119,22 @@ fn main() {
         };
         measure(name, &mut run);
     }
-    direct(false);
-    direct(true);
+    for name in [
+        "api-one",
+        "api-both",
+        "api-alternating",
+        "api-blocks",
+        "api-repeat",
+        "api-short",
+        "api-heavy-only",
+    ] {
+        direct(name);
+    }
 }
 
 // All versions start with the same expanded polynomial. Vary one input
 // or both. Keep the input range independent of the adaptive batch size.
-fn direct(dense: bool) {
+fn direct(name: &str) {
     use lovelace_symbolics::Rat;
     let f = Expr::add(
         Expr::sym("x"),
@@ -144,8 +153,23 @@ fn direct(dense: bool) {
     #[cfg(feature = "plans")]
     let mut plan = graph.compile().unwrap();
     let mut run = |i: usize| {
-        let x = Rat::from_i64((i % 1000 + 2) as i64);
-        let y = Rat::from_i64(if dense { (i % 97 + 3) as i64 } else { 7 });
+        let x = Rat::from_i64(if matches!(name, "api-repeat" | "api-heavy-only") {
+            2
+        } else {
+            (i % 1000 + 2) as i64
+        });
+        let dense = match name {
+            "api-alternating" => i % 2 == 0,
+            "api-blocks" => (i / 32) % 2 == 0,
+            "api-one" | "api-repeat" => false,
+            _ => true,
+        };
+        let y = Rat::from_i64(match name {
+            "api-alternating" => ((i / 2) % 97 + 3) as i64,
+            "api-blocks" if !dense => (((i / 32) * 32 - 1) % 97 + 3) as i64,
+            _ if dense => (i % 97 + 3) as i64,
+            _ => 7,
+        });
         #[cfg(not(feature = "candidate"))]
         let value = {
             use lovelace_symbolics::substitute;
@@ -154,15 +178,19 @@ fn direct(dense: bool) {
         #[cfg(all(feature = "candidate", not(feature = "plans")))]
         let value = Expr::Num(graph.evaluate(&[("x", &x), ("y", &y)]).unwrap());
         #[cfg(feature = "plans")]
+        if name == "api-short" && i % 3 == 0 {
+            plan = graph.compile().unwrap();
+        }
+        #[cfg(feature = "plans")]
         let value = Expr::Num(plan.evaluate(&[("x", &x), ("y", &y)]).unwrap());
         Value::Symbolic(value)
     };
-    measure(if dense { "api-both" } else { "api-one" }, &mut run);
+    measure(name, &mut run);
 }
 
 fn measure(name: &str, run: &mut impl FnMut(usize) -> Value) {
     let mut hash = DefaultHasher::new();
-    for i in [0, 1, 2, 99, 0] {
+    for i in [0, 1, 2, 3, 8, 9, 31, 32, 33, 63, 64, 99, 0] {
         signature(&run(i), &mut hash);
     }
     let mut n = 1;
