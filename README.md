@@ -214,6 +214,7 @@ overflows its main-thread stack at `lang/061`, while the release build of the sa
 | [docs/agent-usage.md](docs/agent-usage.md) | how a consumer agent discovers commands, handles typed results and refuses unsupported exactness claims |
 | [docs/skills.md](docs/skills.md) | the eight task skills for extending the application, with when-to-use guidance |
 | [docs/README.md](docs/README.md) | the index of everything below |
+| [Papers](docs/papers/README.md) | working papers on quotient digits and proof-guided optimization |
 | [docs/tutorials/](docs/tutorials/README.md) | four end-to-end tutorials: linear algebra, symbolic, signal processing and the reproducible JSON envelope |
 | [docs/architecture.md](docs/architecture.md) | the five layers, threading, cancellation, the cache, the data flow of a run |
 | [docs/build-and-run.md](docs/build-and-run.md) | prerequisites, profiles, the CLI and the GUI, environment variables, troubleshooting |
