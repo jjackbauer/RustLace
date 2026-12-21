@@ -1,4 +1,4 @@
-# Phase 6 · Symbolic dependencies and interaction rank
+# Symbolic dependencies and interaction rank
 
 ## Reading an expression
 
@@ -63,7 +63,7 @@ unsupported input, cancellation or exhausted limits. No approximate rank is retu
 
 ## Independent equality pairs
 
-When the input list consists entirely of equalities or inequalities between
+When a list, multiplication or logical AND consists entirely of equalities or inequalities between
 distinct data and witness bits, with every used name appearing just once,
 the relation is a permutation on the used bits. With n pairs its centered
 rank is 2ⁿ − 2. Centering the permutation rows against one reference row
@@ -77,9 +77,85 @@ the complete reports from both paths for one through seven pairs, including
 mixtures of equalities and inequalities. Another 768 cases compare polynomial
 rank to the size of the row span of an independently enumerated centered table.
 
-## Benchmark against main
+## Phase 7 · Adaptive evaluation
 
-Run `python tools/bench-symbolic.py ../baseline` with a separate checkout of
+The evaluator first checks whether independent pairs give a closed form.
+It then considers a packed truth table for a conjunction with 2 to 128
+factors and at most seven declared bits on each side. Each of at most
+128 rows fits in a single 128-bit word. A cheap estimate multiplies the
+widths of the outer factors, counting three terms for equality, two for
+inequality and the number of summands for a sum. The packed path starts
+when this estimate reaches the larger of 16 and the number of rows.
+Larger dimensions, short products and sparse sums retain sparse elimination.
+The estimate only selects the algorithm. Results are always exact.
+
+Each factor is normalized separately. Up to eight monomials are evaluated
+directly by setting bits for all assignments that contain their variables.
+For larger factors a binary subset transform converts coefficients into
+assignment values. A bitwise AND combines the factors. The same transform
+converts the result back to coefficients, so rank, degree, mixed term count
+and essential names all describe the same polynomial. Individual factors
+can still exceed the expansion budget.
+
+Tests compare all four fields with forced sparse evaluation over 256 cases
+spanning every supported table shape, including empty partitions. They also
+check the highest row and column, repeated factors, and errors after a
+factor that vanishes.
+
+### Reproduction
+
+Use separate worktrees of main at `4bb7f31` and phase 6 at `5c2b432`.
+Run `taskset -c 8 python tools/bench-symbolic.py ../baseline ../phase6`
+from the new branch on a Linux host with CPU 8 available. The harness checks
+outputs before comparing medians across nine rotating runs on the same
+AMD EPYC 9V74 host with Rust 1.100.1, thin LTO and one codegen unit.
+Times exclude expression construction. The matrix cases include script
+evaluation. Only the first table compares existing main APIs.
+
+| Case | main (ns) | Phase 6 (ns) | Phase 7 (ns) | vs main | vs phase 6 |
+|---|---:|---:|---:|---:|---:|
+| symbols-8 | 25,397 | 15,391 | 15,353 | 1.654× | 1.002× |
+| symbols-1024 | 97,471 | 71,965 | 77,113 | 1.264× | 0.933× |
+| jac-4 | 285,223 | 286,579 | 306,819 | 0.93× | 0.934× |
+| hess-4 | 266,021 | 86,345 | 92,106 | 2.888× | 0.937× |
+| jac-32 | 7,152,641 | 959,220 | 974,942 | 7.336× | 0.984× |
+| hess-32 | 6,498,607 | 314,404 | 298,734 | 21.754× | 1.052× |
+| jac-64 | 32,269,589 | 2,498,895 | 2,351,008 | 13.726× | 1.063× |
+| hess-64 | 27,130,875 | 1,070,766 | 925,063 | 29.329× | 1.158× |
+
+The rank cases use a specialized packed reference compiled alongside main
+because main has no rank operation. The suffix gives the number of bits on
+each side. The dot product uses parity, eq uses a list of equalities, and
+product wraps those equalities in one multiplication. The coupled case
+constrains X to W XOR (W shifted right by one). Adjacent equations share
+witness bits, so independent matching cannot apply. This map is invertible,
+which gives the same expected centered rank as equality.
+
+| Case | reference (ns) | Phase 6 (ns) | Phase 7 (ns) | vs reference | vs phase 6 |
+|---|---:|---:|---:|---:|---:|
+| dot-3 | 153 | 821 | 866 | 0.177× | 0.948× |
+| eq-3 | 159 | 255 | 269 | 0.591× | 0.948× |
+| product-3 | 155 | 2,025 | 257 | 0.603× | 7.879× |
+| coupled-3 | 149 | 2,927 | 975 | 0.153× | 3.002× |
+| dot-5 | 1,751 | 1,494 | 1,917 | 0.913× | 0.779× |
+| eq-5 | 2,544 | 546 | 627 | 4.057× | 0.871× |
+| product-5 | 2,696 | 41,937 | 538 | 5.011× | 77.95× |
+| coupled-5 | 1,810 | 58,854 | 2,493 | 0.726× | 23.608× |
+| dot-7 | 28,081 | 2,144 | 2,056 | 13.658× | 1.043× |
+| eq-7 | 46,012 | 794 | 746 | 61.678× | 1.064× |
+| product-7 | 45,660 | 1,688,710 | 744 | 61.371× | 2269.772× |
+| coupled-7 | 25,063 | 2,076,447 | 8,145 | 3.077× | 254.935× |
+
+The seven-pair product now takes 744 ns, about the same as the list form.
+Packed evaluation reduces the seven-bit coupled case from 2.08 ms to
+8.15 µs. The specialized reference remains faster at three and five bits
+for this case. The five-bit dot product took 28% longer than in phase 6
+in this run. Neither dot products nor derivative kernels use the packed
+path. Small differences across these controls varied between runs.
+
+## Phase 6 historical benchmark against main
+
+At commit `5c2b432`, run `python tools/bench-symbolic.py ../baseline` with a separate checkout of
 `main` at `4bb7f313342c044708b7061131161dd7b7d2ceb1` in that directory.
 Both binaries use Rust 1.100.1 release mode, thin LTO and one codegen unit.
 The following measurements are medians in nanoseconds on Linux x86-64,
@@ -134,5 +210,5 @@ The driver checks ranks against n and 2ⁿ − 2 respectively.
 
 At seven pairs, passing the list avoids expanding 2,187 terms and gives
 rank 126 in 738 ns. The generic product takes about 40 times as long as
-the packed reference. Prefer the list form for independent comparisons.
+the packed reference. Phase 7 recognizes both forms directly.
 The specialized table also wins on the smallest inputs.

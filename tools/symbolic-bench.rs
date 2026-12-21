@@ -26,10 +26,12 @@ fn measure<T>(name: &str, mut f: impl FnMut() -> T, signature: impl FnOnce(T) ->
 }
 
 #[cfg(not(feature = "candidate"))]
-fn table(n: usize, equality: bool) -> usize {
+fn table(n: usize, equality: bool, coupled: bool) -> usize {
     let size = 1usize << n;
     let test = |x: usize, w: usize| {
-        if equality {
+        if coupled {
+            x == (w ^ (w >> 1))
+        } else if equality {
             x == w
         } else {
             (x & w).count_ones() % 2 == 1
@@ -96,8 +98,9 @@ fn main() {
     for n in [3usize, 5, 7] {
         #[cfg(feature = "candidate")]
         let names: Vec<_> = (0..2 * n).map(|i| format!("a{i}")).collect();
-        for kind in ["dot", "eq", "product"] {
+        for kind in ["dot", "eq", "product", "coupled"] {
             let equality = kind != "dot";
+            let coupled = kind == "coupled";
             let name = format!("{kind}-{n}");
             #[cfg(feature = "candidate")]
             let run = {
@@ -106,6 +109,11 @@ fn main() {
                 let pairs: Vec<_> = (0..n)
                     .map(|i| {
                         let (a, b) = (Expr::sym(labels[i]), Expr::sym(labels[n + i]));
+                        let b = if coupled && i + 1 < n {
+                            Expr::Add(vec![b, Expr::sym(labels[n + i + 1])])
+                        } else {
+                            b
+                        };
                         if equality {
                             Expr::Rel(RelOp::Eq, Box::new(a), Box::new(b))
                         } else {
@@ -127,7 +135,7 @@ fn main() {
                 }
             };
             #[cfg(not(feature = "candidate"))]
-            let run = || table(black_box(n), black_box(equality));
+            let run = || table(black_box(n), black_box(equality), black_box(coupled));
             measure(&name, run, |rank| {
                 assert_eq!(rank, if equality { (1 << n) - 2 } else { n });
                 rank.to_string()

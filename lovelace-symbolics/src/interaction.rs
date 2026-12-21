@@ -196,6 +196,161 @@ impl Analyzer<'_> {
     }
 }
 
+// Coefficient support, degree, mixed monomial count and centered rank.
+type Stats = (u128, u32, usize, usize);
+
+// Column j represents the subset encoded by j. Group columns by the
+// variables they contain and by degree to inspect a whole row at once.
+const HAS_BIT: [u128; 7] = {
+    let mut result = [0; 7];
+    let mut i = 0;
+    while i < 7 {
+        result[i] = !(u128::MAX / ((1u128 << (1 << i)) + 1));
+        i += 1;
+    }
+    result
+};
+const BY_DEGREE: [u128; 8] = {
+    let mut result = [0; 8];
+    let mut j = 0u32;
+    while j < 128 {
+        result[j.count_ones() as usize] |= 1u128 << j;
+        j += 1;
+    }
+    result
+};
+
+// On each axis the subset transform sends Boolean polynomial coefficients
+// to values on assignments. Over GF(2) the same transform is its inverse.
+// Bit j of row i corresponds to data subset i and witness subset j.
+fn transform(rows: &mut [u128], witness_bits: usize) {
+    let mut step = 1;
+    while step < rows.len() {
+        for block in rows.chunks_exact_mut(step * 2) {
+            let (low, high) = block.split_at_mut(step);
+            for (a, b) in low.iter().zip(high) {
+                *b ^= *a;
+            }
+        }
+        step *= 2;
+    }
+    for (bit, &high) in HAS_BIT[..witness_bits].iter().enumerate() {
+        let shift = 1 << bit;
+        let low = !high;
+        for row in &mut *rows {
+            *row ^= (*row & low) << shift;
+        }
+    }
+}
+
+impl Analyzer<'_> {
+    // Normalize each factor independently. This avoids expanding their
+    // Cartesian product and shares all validation with sparse evaluation.
+    fn packed(
+        &mut self,
+        factors: &[Expr],
+        depth: usize,
+        x: usize,
+        w: usize,
+    ) -> Result<Stats, AnalysisError> {
+        let count = 1usize << x;
+        let mut values = vec![u128::MAX; count];
+        let mut rows = vec![0u128; count];
+        for factor in factors {
+            rows.fill(0);
+            let terms = self.terms(factor, depth)?;
+            if terms.len() <= 8 {
+                // A short factor can populate its truth table directly.
+                // Each monomial holds on all supersets of its variables.
+                for term in terms {
+                    self.tick()?;
+                    let mut cols = u128::MAX >> (128 - (1usize << w));
+                    let mut bits = term >> x;
+                    while bits != 0 {
+                        cols &= HAS_BIT[bits.trailing_zeros() as usize];
+                        bits &= bits - 1;
+                    }
+                    let required = term as usize & (count - 1);
+                    for (i, row) in rows.iter_mut().enumerate() {
+                        if i & required == required {
+                            *row ^= cols;
+                        }
+                    }
+                }
+            } else {
+                for term in terms {
+                    self.tick()?;
+                    rows[term as usize & (count - 1)] |= 1u128 << (term >> x);
+                }
+                transform(&mut rows, w);
+            }
+            for (v, r) in values.iter_mut().zip(&rows) {
+                *v &= *r;
+            }
+        }
+        transform(&mut values, w);
+        let mut basis = [0u128; 128];
+        let (mut support, mut degree, mut mixed, mut rank) = (0, 0, 0, 0);
+        let mut used_cols = 0u128;
+        for (i, mut row) in values.into_iter().enumerate() {
+            self.tick()?;
+            if row == 0 {
+                continue;
+            }
+            support |= i as u128;
+            used_cols |= row;
+            let max_w = BY_DEGREE[..=w]
+                .iter()
+                .rposition(|mask| row & mask != 0)
+                .unwrap();
+            degree = degree.max(i.count_ones() + max_w as u32);
+            if i == 0 {
+                continue;
+            }
+            row &= !1;
+            mixed += row.count_ones() as usize;
+            while row != 0 {
+                let pivot = &mut basis[row.trailing_zeros() as usize];
+                if *pivot == 0 {
+                    *pivot = row;
+                    rank += 1;
+                    break;
+                }
+                row ^= *pivot;
+            }
+        }
+        for (j, cols) in HAS_BIT[..w].iter().enumerate() {
+            if used_cols & cols != 0 {
+                support |= 1u128 << (x + j);
+            }
+        }
+        Ok((support, degree, mixed, rank))
+    }
+}
+
+// A bounded look at the outer product only. Sums of products such as
+// dot products already have a compact representation in the sparse path.
+fn prefer_packed(factors: &[Expr], x: usize, w: usize) -> bool {
+    if x > 7 || w > 7 || !(2..=128).contains(&factors.len()) {
+        return false;
+    }
+    let mut estimate = 1usize;
+    for f in factors {
+        let width = match f {
+            Expr::Rel(RelOp::Eq, ..) => 3,
+            Expr::Rel(RelOp::Ne, ..) => 2,
+            Expr::Add(items) => items.len(),
+            Expr::Fun(name, _) if name == "or" || name == "not" => 2,
+            _ => 1,
+        };
+        estimate = estimate.saturating_mul(width);
+        if estimate >= 16.max(1 << x) {
+            return true;
+        }
+    }
+    false
+}
+
 // Each disjoint cross-partition equality or inequality fixes one witness
 // bit given one data bit. The assignment table on used bits is a permutation
 // matrix. Centering removes two dimensions for even size: the even-parity
@@ -231,6 +386,15 @@ pub fn analyze(
     data: &[&str],
     witness: &[&str],
 ) -> Result<Interaction, AnalysisError> {
+    analyze_impl(tests, data, witness, true)
+}
+
+fn analyze_impl(
+    tests: &[Expr],
+    data: &[&str],
+    witness: &[&str],
+    adaptive: bool,
+) -> Result<Interaction, AnalysisError> {
     if data.len().saturating_add(witness.len()) > 128 {
         return Err(AnalysisError::Limit);
     }
@@ -247,49 +411,60 @@ pub fn analyze(
     } else {
         (1u128 << data.len()) - 1
     };
-    let (support, degree, mixed_terms, rank) =
-        if let Some(bits) = matching(tests, &analyzer.variables, mask) {
-            let n = tests.len() as u32;
-            let eq = tests
-                .iter()
-                .filter(|t| matches!(t, Expr::Rel(RelOp::Eq, _, _)))
-                .count() as u32;
-            // Each equality contributes 1+x+w, each inequality x+w. There
-            // are 2^eq local monomials on each side, overlapping only at 1
-            // when all factors include a constant.
-            let size = 1usize.checked_shl(n).ok_or(AnalysisError::Limit)?;
-            let total = 3usize
-                .checked_pow(eq)
-                .and_then(|v| v.checked_mul(1usize << (n - eq)))
-                .ok_or(AnalysisError::Limit)?;
-            let local = 1usize << eq;
-            (
-                bits,
-                n,
-                total - local - (local - usize::from(eq == n)),
-                size - 2,
-            )
-        } else {
-            let terms = match tests {
-                [e] => analyzer.terms(e, 0)?,
-                _ => analyzer.fold(tests, 0, false)?,
-            };
-            let mut rows = BTreeMap::<u128, Terms>::new();
-            let mut support = 0;
-            let mut degree = 0;
-            let mut mixed_terms = 0;
-            for term in terms {
-                analyzer.tick()?;
-                support |= term;
-                degree = degree.max(term.count_ones());
-                let (x, w) = (term & mask, term & !mask);
-                if x != 0 && w != 0 {
-                    rows.entry(x).or_default().insert(w);
-                    mixed_terms += 1;
-                }
-            }
-            (support, degree, mixed_terms, analyzer.rank(rows)?)
+    let (factors, depth) = match tests {
+        [Expr::Mul(items)] => (items.as_slice(), 1),
+        [Expr::Fun(name, items)] if name == "and" => (items.as_slice(), 1),
+        _ => (tests, 0),
+    };
+    let pairs = if adaptive {
+        matching(factors, &analyzer.variables, mask)
+    } else {
+        None
+    };
+    let (support, degree, mixed_terms, rank) = if let Some(bits) = pairs {
+        let n = factors.len() as u32;
+        let eq = factors
+            .iter()
+            .filter(|t| matches!(t, Expr::Rel(RelOp::Eq, _, _)))
+            .count() as u32;
+        // Each equality contributes 1+x+w, each inequality x+w. There
+        // are 2^eq local monomials on each side, overlapping only at 1
+        // when all factors include a constant.
+        let size = 1usize.checked_shl(n).ok_or(AnalysisError::Limit)?;
+        let total = 3usize
+            .checked_pow(eq)
+            .and_then(|v| v.checked_mul(1usize << (n - eq)))
+            .ok_or(AnalysisError::Limit)?;
+        let local = 1usize << eq;
+        (
+            bits,
+            n,
+            total - local - (local - usize::from(eq == n)),
+            size - 2,
+        )
+    } else if adaptive && prefer_packed(factors, data.len(), witness.len()) {
+        analyzer.packed(factors, depth, data.len(), witness.len())?
+    } else {
+        let terms = match tests {
+            [e] => analyzer.terms(e, 0)?,
+            _ => analyzer.fold(tests, 0, false)?,
         };
+        let mut rows = BTreeMap::<u128, Terms>::new();
+        let mut support = 0;
+        let mut degree = 0;
+        let mut mixed_terms = 0;
+        for term in terms {
+            analyzer.tick()?;
+            support |= term;
+            degree = degree.max(term.count_ones());
+            let (x, w) = (term & mask, term & !mask);
+            if x != 0 && w != 0 {
+                rows.entry(x).or_default().insert(w);
+                mixed_terms += 1;
+            }
+        }
+        (support, degree, mixed_terms, analyzer.rank(rows)?)
+    };
     let essential = data
         .iter()
         .chain(witness)
@@ -357,7 +532,11 @@ mod tests {
             assert_eq!(report.rank, (1 << n) - 2);
             let mut pairs = tests;
             for i in 0..=n {
-                // A single product forces generic polynomial elimination.
+                // Compare both surface forms with forced sparse elimination.
+                assert_eq!(
+                    analyze(&pairs, &data, &witness),
+                    analyze_impl(&pairs, &data, &witness, false)
+                );
                 assert_eq!(
                     analyze(&pairs, &data, &witness),
                     analyze(&[Expr::Mul(pairs.clone())], &data, &witness)
@@ -404,6 +583,93 @@ mod tests {
             }
             assert_eq!(1 << report.rank, span.len(), "code {code}");
         }
+    }
+
+    #[test]
+    fn packed_reports_match_sparse_across_all_table_sizes() {
+        let names: Vec<_> = (0..14).map(|i| format!("s{i}")).collect();
+        let vars: Vec<_> = names.iter().map(String::as_str).collect();
+        for x in 0..=7 {
+            for w in 0..=7 {
+                let (data, witness) = vars[..x + w].split_at(x);
+                for seed in 0..4 {
+                    let symbol = |i: usize| {
+                        if x + w == 0 {
+                            Expr::num(1)
+                        } else {
+                            Expr::sym(vars[(i + seed) % (x + w)])
+                        }
+                    };
+                    let mut factors: Vec<_> = (0..5)
+                        .map(|i| {
+                            Expr::Rel(
+                                if (seed + i) % 3 == 0 {
+                                    RelOp::Ne
+                                } else {
+                                    RelOp::Eq
+                                },
+                                Box::new(symbol(i)),
+                                Box::new(Expr::Add(vec![
+                                    symbol(i + x),
+                                    Expr::Mul(vec![symbol(i + 1), symbol(i + 2)]),
+                                ])),
+                            )
+                        })
+                        .collect();
+                    factors.push(Expr::Add(vec![
+                        symbol(x + w),
+                        symbol(1),
+                        Expr::num(seed as i64),
+                    ]));
+                    assert!(prefer_packed(&factors, x, w));
+                    let expected = analyze_impl(&factors, data, witness, false).unwrap();
+                    assert_eq!(analyze(&factors, data, witness).unwrap(), expected);
+                    assert_eq!(
+                        analyze(&[Expr::Mul(factors.clone())], data, witness).unwrap(),
+                        expected
+                    );
+                    assert_eq!(
+                        analyze(&[Expr::Fun("and".into(), factors)], data, witness).unwrap(),
+                        expected
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn packed_dense_factor_preserves_highest_row_and_column() {
+        let names: Vec<_> = (0..14).map(|i| format!("a{i}")).collect();
+        let vars: Vec<_> = names.iter().map(String::as_str).collect();
+        let symbols: Vec<_> = vars.iter().map(|v| Expr::sym(v)).collect();
+        let mut terms = symbols.clone();
+        terms.push(Expr::Mul(symbols));
+        let factor = Expr::Add(terms);
+        let tests = vec![factor; 2];
+        assert!(prefer_packed(&tests, 7, 7));
+        let (x, w) = vars.split_at(7);
+        let result = analyze(&tests, x, w).unwrap();
+        assert_eq!(result, analyze_impl(&tests, x, w, false).unwrap());
+        assert_eq!((result.degree, result.rank, result.mixed_terms), (14, 1, 1));
+        assert_eq!(result.essential, names);
+    }
+
+    #[test]
+    fn packed_validates_even_after_false_and_respects_dimensions() {
+        let mut factors = vec![Expr::Add(vec![Expr::sym("x"), Expr::sym("x")]); 8];
+        assert!(prefer_packed(&factors, 7, 7));
+        assert!(!prefer_packed(&factors, 8, 7));
+        assert!(!prefer_packed(&factors, 7, 8));
+        factors.push(Expr::sym("missing"));
+        assert_eq!(
+            analyze(&factors, &["x"], &[]),
+            Err(AnalysisError::Missing("missing".into()))
+        );
+        factors.push(Expr::real("0.5"));
+        assert_eq!(
+            analyze(&factors, &["x"], &["missing"]),
+            Err(AnalysisError::Unsupported)
+        );
     }
 
     #[test]
