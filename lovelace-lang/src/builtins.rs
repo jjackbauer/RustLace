@@ -124,6 +124,15 @@ fn shape_text(shape: &[usize]) -> String {
 // Operators
 // ---------------------------------------------------------------------------
 
+// Symbolic transforms only read their inputs. Preserve the existing numeric
+// conversion rules without cloning an already evaluated expression on hits.
+fn symbolic_input(v: &Value) -> Option<std::borrow::Cow<'_, Sym>> {
+    match v {
+        Value::Symbolic(e) => Some(std::borrow::Cow::Borrowed(e)),
+        _ => as_expr(v).map(std::borrow::Cow::Owned),
+    }
+}
+
 /// Converts a value to a symbolic expression when it can be represented exactly.
 pub fn as_expr(v: &Value) -> Option<Sym> {
     match v {
@@ -1643,11 +1652,11 @@ pub fn call(
         }
         "diff" => {
             arity(2)?;
-            let f =
-                as_expr(&args[0]).ok_or_else(|| LangError::plain("diff needs an expression."))?;
+            let f = symbolic_input(&args[0])
+                .ok_or_else(|| LangError::plain("diff needs an expression."))?;
             let var = match &args[1] {
-                Value::Symbolic(Sym::Sym(name)) => name.clone(),
-                Value::Text(name) => name.clone(),
+                Value::Symbolic(Sym::Sym(name)) => name.as_str(),
+                Value::Text(name) => name.as_str(),
                 other => {
                     return Err(LangError::plain(format!(
                         "diff(): argument 2 must be a symbolic variable; got {}.",
@@ -1655,7 +1664,7 @@ pub fn call(
                     )));
                 }
             };
-            Ok(Value::Symbolic(lovelace_symbolics::diff(&f, &var)))
+            Ok(Value::Symbolic(engine.symbolic_cache.diff(&f, var)))
         }
         "jacobian" => {
             arity(2)?;
@@ -1667,7 +1676,8 @@ pub fn call(
             let mut flat = Vec::with_capacity(size);
             let mut names = Vec::new();
             for (i, f) in funcs.iter().enumerate() {
-                let fe = as_expr(f).ok_or_else(|| shape_failure(name, 1, FUNCS, &args[0]))?;
+                let fe =
+                    symbolic_input(f).ok_or_else(|| shape_failure(name, 1, FUNCS, &args[0]))?;
                 if i == 0 {
                     for v in &vars {
                         let Value::Symbolic(Sym::Sym(n)) = v else {
@@ -1678,7 +1688,9 @@ pub fn call(
                 }
                 checkpoint()?;
                 flat.extend(
-                    lovelace_symbolics::dependencies::gradient(&fe, &names)
+                    engine
+                        .symbolic_cache
+                        .gradient(&fe, &names)
                         .into_iter()
                         .map(Value::Symbolic),
                 );
@@ -1690,7 +1702,7 @@ pub fn call(
         }
         "hessian" => {
             arity(2)?;
-            let f = as_expr(&args[0])
+            let f = symbolic_input(&args[0])
                 .ok_or_else(|| LangError::plain("hessian needs an expression."))?;
             let vars = flatten_values(&args[1])?;
             let names: Vec<&str> = vars
@@ -1703,10 +1715,12 @@ pub fn call(
             let n = names.len();
             let size = ensure_allocation(name, &[n as u64, n as u64])?;
             let mut flat = Vec::with_capacity(size);
-            for first in lovelace_symbolics::dependencies::gradient(&f, &names) {
+            for first in engine.symbolic_cache.gradient(&f, &names) {
                 checkpoint()?;
                 flat.extend(
-                    lovelace_symbolics::dependencies::gradient(&first, &names)
+                    engine
+                        .symbolic_cache
+                        .gradient(&first, &names)
                         .into_iter()
                         .map(Value::Symbolic),
                 );
@@ -1717,17 +1731,17 @@ pub fn call(
         }
         "subs" => {
             arity(3)?;
-            let f =
-                as_expr(&args[0]).ok_or_else(|| LangError::plain("subs needs an expression."))?;
+            let f = symbolic_input(&args[0])
+                .ok_or_else(|| LangError::plain("subs needs an expression."))?;
             let var = match &args[1] {
-                Value::Symbolic(Sym::Sym(n)) => n.clone(),
+                Value::Symbolic(Sym::Sym(n)) => n.as_str(),
                 _ => return Err(LangError::plain("subs needs a variable.")),
             };
-            let replacement =
-                as_expr(&args[2]).ok_or_else(|| LangError::plain("subs needs a replacement."))?;
-            Ok(Value::Symbolic(lovelace_symbolics::substitute(
+            let replacement = symbolic_input(&args[2])
+                .ok_or_else(|| LangError::plain("subs needs a replacement."))?;
+            Ok(Value::Symbolic(engine.symbolic_cache.substitute(
                 &f,
-                &var,
+                var,
                 &replacement,
             )))
         }
@@ -2720,10 +2734,10 @@ pub fn call(
         }
         "expand" => {
             arity(1)?;
-            let e =
-                as_expr(&args[0]).ok_or_else(|| LangError::plain("expand needs an expression."))?;
+            let e = symbolic_input(&args[0])
+                .ok_or_else(|| LangError::plain("expand needs an expression."))?;
             checkpoint()?;
-            Ok(Value::Symbolic(lovelace_symbolics::expand(&e)))
+            Ok(Value::Symbolic(engine.symbolic_cache.expand(&e)))
         }
         "collect" => {
             arity(2)?;

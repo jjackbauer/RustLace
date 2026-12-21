@@ -4,6 +4,7 @@ The Lovelace scripting language: values, lexer, parser, tree-walking interpreter
 library families, MathIR, complex arithmetic and SVG plotting.
 
 See [symbolic analysis](../symbolic-interaction.md) for structural dependencies, sparse differentiation and Boolean interaction rank.
+See [symbolic caching](../symbolic-cache.md) for common subexpressions, entry limits and benchmarks.
 
 ## Purpose
 

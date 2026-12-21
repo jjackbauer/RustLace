@@ -12,6 +12,7 @@ use lovelace_int::Int;
 use lovelace_nat::Nat;
 
 pub mod assumptions;
+pub mod cache;
 pub mod cancel;
 pub mod dependencies;
 pub mod groebner;
@@ -34,7 +35,7 @@ pub mod symbolic_matrix;
 pub use lovelace_rational::Rat;
 
 /// A relation operator.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum RelOp {
     /// `==`
     Eq,
@@ -64,7 +65,7 @@ impl RelOp {
 }
 
 /// A symbolic expression.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Expr {
     /// A rational constant.
     Num(Rat),
@@ -2384,6 +2385,17 @@ fn rat_integer(value: &Rat, floor: bool) -> Rat {
 
 /// Substitutes a symbol with an expression, leaving everything else alone.
 pub fn substitute(e: &Expr, var: &str, replacement: &Expr) -> Expr {
+    substitute_node(e, var, replacement, &mut |child| {
+        substitute(child, var, replacement)
+    })
+}
+
+fn substitute_node(
+    e: &Expr,
+    var: &str,
+    replacement: &Expr,
+    recurse: &mut impl FnMut(&Expr) -> Expr,
+) -> Expr {
     if cancel::check() {
         return e.clone();
     }
@@ -2393,37 +2405,24 @@ pub fn substitute(e: &Expr, var: &str, replacement: &Expr) -> Expr {
         Expr::Add(v) => {
             let mut acc = Expr::num(0);
             for t in v {
-                acc = Expr::add(acc, substitute(t, var, replacement));
+                acc = Expr::add(acc, recurse(t));
             }
             acc
         }
         Expr::Mul(v) => {
             let mut acc = Expr::num(1);
             for t in v {
-                acc = Expr::mul(acc, substitute(t, var, replacement));
+                acc = Expr::mul(acc, recurse(t));
             }
             acc
         }
-        Expr::Pow(a, b) => Expr::pow(
-            substitute(a, var, replacement),
-            substitute(b, var, replacement),
-        ),
+        Expr::Pow(a, b) => Expr::pow(recurse(a), recurse(b)),
         Expr::Fun(n, args) => {
-            let args: Vec<Expr> = args
-                .iter()
-                .map(|a| substitute(a, var, replacement))
-                .collect();
+            let args: Vec<Expr> = args.iter().map(recurse).collect();
             fold_exact_function(n, &args).unwrap_or_else(|| Expr::Fun(n.clone(), args))
         }
-        Expr::Div(a, b) => Expr::Div(
-            Box::new(substitute(a, var, replacement)),
-            Box::new(substitute(b, var, replacement)),
-        ),
-        Expr::Rel(op, a, b) => Expr::Rel(
-            *op,
-            Box::new(substitute(a, var, replacement)),
-            Box::new(substitute(b, var, replacement)),
-        ),
+        Expr::Div(a, b) => Expr::Div(Box::new(recurse(a)), Box::new(recurse(b))),
+        Expr::Rel(op, a, b) => Expr::Rel(*op, Box::new(recurse(a)), Box::new(recurse(b))),
     }
 }
 
@@ -2675,6 +2674,10 @@ pub fn expand(e: &Expr) -> Expr {
 }
 
 fn expand_inner(e: &Expr) -> Expr {
+    expand_inner_node(e, &mut |child| expand_inner(child))
+}
+
+fn expand_inner_node(e: &Expr, recurse: &mut impl FnMut(&Expr) -> Expr) -> Expr {
     // A kernel that observed the caller's deadline returns its input and unwinds: the evaluation
     // discards the value and reports the structured Cancelled refusal, so a partial expansion is
     // never observable (Lovelace.Symbolics/Algebra/Expand.cs polls the same way).
@@ -2686,19 +2689,19 @@ fn expand_inner(e: &Expr) -> Expr {
         Expr::Add(terms) => {
             let mut acc = Expr::num(0);
             for t in terms {
-                acc = Expr::add(acc, expand_inner(t));
+                acc = Expr::add(acc, recurse(t));
             }
             acc
         }
         Expr::Mul(factors) => {
             let mut acc = Expr::num(1);
             for f in factors {
-                acc = distributive_mul(&acc, &expand_inner(f));
+                acc = distributive_mul(&acc, &recurse(f));
             }
             acc
         }
         Expr::Pow(base, exp) => {
-            let b = expand_inner(base);
+            let b = recurse(base);
             if let Expr::Num(n) = exp.as_ref() {
                 if n.denominator().to_decimal() == "1" {
                     if let Ok(k) = n.numerator().to_decimal().parse::<u32>() {
@@ -2713,11 +2716,11 @@ fn expand_inner(e: &Expr) -> Expr {
                     }
                 }
             }
-            Expr::pow(b, expand_inner(exp))
+            Expr::pow(b, recurse(exp))
         }
-        Expr::Fun(name, args) => Expr::Fun(name.clone(), args.iter().map(expand_inner).collect()),
-        Expr::Div(a, b) => Expr::Div(Box::new(expand_inner(a)), Box::new(expand_inner(b))),
-        Expr::Rel(op, a, b) => Expr::Rel(*op, Box::new(expand_inner(a)), Box::new(expand_inner(b))),
+        Expr::Fun(name, args) => Expr::Fun(name.clone(), args.iter().map(recurse).collect()),
+        Expr::Div(a, b) => Expr::Div(Box::new(recurse(a)), Box::new(recurse(b))),
+        Expr::Rel(op, a, b) => Expr::Rel(*op, Box::new(recurse(a)), Box::new(recurse(b))),
     }
 }
 
@@ -4072,6 +4075,10 @@ pub fn expr_from_rat(r: &Rat) -> Expr {
 
 /// Differentiates an expression with respect to a symbol.
 pub fn diff(e: &Expr, var: &str) -> Expr {
+    diff_node(e, var, &mut |child| diff(child, var))
+}
+
+fn diff_node(e: &Expr, var: &str, recurse: &mut impl FnMut(&Expr) -> Expr) -> Expr {
     if cancel::check() {
         return e.clone();
     }
@@ -4081,7 +4088,7 @@ pub fn diff(e: &Expr, var: &str) -> Expr {
         Expr::Add(terms) => {
             let mut acc = Expr::num(0);
             for t in terms {
-                acc = Expr::add(acc, diff(t, var));
+                acc = Expr::add(acc, recurse(t));
             }
             acc
         }
@@ -4089,7 +4096,7 @@ pub fn diff(e: &Expr, var: &str) -> Expr {
             // Product rule, one factor at a time.
             let mut acc = Expr::num(0);
             for i in 0..factors.len() {
-                let d = diff(&factors[i], var);
+                let d = recurse(&factors[i]);
                 if d == Expr::num(0) {
                     continue;
                 }
@@ -4109,7 +4116,7 @@ pub fn diff(e: &Expr, var: &str) -> Expr {
                 if n.denominator().to_decimal() == "1" {
                     let k = n.numerator().to_decimal().parse::<i64>().unwrap_or(0);
                     let inner = Expr::pow((**base).clone(), Expr::num(k - 1));
-                    let du = diff(base, var);
+                    let du = recurse(base);
                     return Expr::mul(Expr::mul(Expr::num(k), inner), du);
                 }
             }
@@ -4122,9 +4129,9 @@ pub fn diff(e: &Expr, var: &str) -> Expr {
                 if let Some((branches, otherwise)) = e.as_piecewise() {
                     let differentiated: Vec<(Expr, Expr)> = branches
                         .into_iter()
-                        .map(|(guard, value)| (guard, diff(&value, var)))
+                        .map(|(guard, value)| (guard, recurse(&value)))
                         .collect();
-                    return Expr::piecewise(differentiated, diff(&otherwise, var));
+                    return Expr::piecewise(differentiated, recurse(&otherwise));
                 }
                 return Expr::num(0);
             }
@@ -4134,7 +4141,7 @@ pub fn diff(e: &Expr, var: &str) -> Expr {
             if name == "abs" && args.len() == 1 {
                 let u = &args[0];
                 let guard = Expr::relation(RelOp::Ne, u.clone(), Expr::num(0));
-                let slope = Expr::mul(Expr::Fun("sign".to_string(), vec![u.clone()]), diff(u, var));
+                let slope = Expr::mul(Expr::Fun("sign".to_string(), vec![u.clone()]), recurse(u));
                 return Expr::piecewise(
                     vec![(guard, slope)],
                     Expr::derivative(e.clone(), vec![var.to_string()]),
@@ -4154,7 +4161,7 @@ pub fn diff(e: &Expr, var: &str) -> Expr {
                 return Expr::num(0);
             }
             let u = &args[0];
-            let du = diff(u, var);
+            let du = recurse(u);
             let outer = match name.as_str() {
                 "sin" => Expr::Fun("cos".to_string(), vec![u.clone()]),
                 "cos" => Expr::neg(Expr::Fun("sin".to_string(), vec![u.clone()])),
@@ -4170,8 +4177,8 @@ pub fn diff(e: &Expr, var: &str) -> Expr {
         }
         Expr::Div(u, v) => {
             // (u'v - uv') / v^2
-            let du = diff(u, var);
-            let dv = diff(v, var);
+            let du = recurse(u);
+            let dv = recurse(v);
             let numerator = Expr::sub(Expr::mul(du, (**v).clone()), Expr::mul((**u).clone(), dv));
             Expr::div(numerator, Expr::pow((**v).clone(), Expr::num(2)))
         }

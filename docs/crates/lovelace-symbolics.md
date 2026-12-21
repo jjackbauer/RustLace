@@ -4,6 +4,7 @@ Symbolic expressions: canonical construction, term ordering, printing, different
 polynomial algebra and the cooperative cancellation token.
 
 See [symbolic analysis](../symbolic-interaction.md) for structural dependencies, sparse differentiation and Boolean interaction rank.
+See [symbolic caching](../symbolic-cache.md) for common subexpressions, entry limits and benchmarks.
 
 ## Purpose
 

@@ -8,7 +8,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def build(repo, out, candidate):
+def build(repo, out, candidate, cache=False):
     (out / "src").mkdir(parents=True, exist_ok=True)
     (out / "Cargo.toml").write_text(f"""
 [package]
@@ -24,12 +24,12 @@ lovelace-symbolics = {{ path = "{repo.as_posix()}/lovelace-symbolics" }}
 lto = "thin"
 codegen-units = 1
 """)
-    (out / "src/main.rs").write_bytes((ROOT / "tools/symbolic-bench.rs").read_bytes())
+    (out / "src/main.rs").write_bytes((ROOT / "tools" / ("cache-bench.rs" if cache else "symbolic-bench.rs")).read_bytes())
     subprocess.run(["cargo", "build", "--release", "--offline"] + (["--features", "candidate"] if candidate else []), cwd=out, check=True)
     return out / "target/release" / ("symbolic-bench.exe" if sys.platform == "win32" else "symbolic-bench")
 
 
-def compare(bins):
+def compare(bins, cache=False):
     samples = [{} for _ in bins]
     signatures = {}
     for i in range(9):
@@ -40,8 +40,8 @@ def compare(bins):
                 if signatures.setdefault(name, result) != result:
                     raise ValueError(f"{name}: {signatures[name]} != {result}")
                 samples[k].setdefault(name, []).append(int(ns))
-    labels = ["main", "phase6"] if len(bins) == 3 else ["main"]
-    print("case", *(s + "_ns" for s in labels), "phase7_ns", *("vs_" + s for s in labels))
+    labels = ["main", "phase7" if cache else "phase6"] if len(bins) == 3 else ["main"]
+    print("case", *(s + "_ns" for s in labels), "phase8_ns" if cache else "phase7_ns", *("vs_" + s for s in labels))
     if not signatures:
         raise ValueError("no samples")
     for name in signatures:
@@ -52,8 +52,11 @@ def compare(bins):
 
 
 if __name__ == "__main__":
+    cache = sys.argv[1:2] == ["--cache"]
+    if cache:
+        del sys.argv[1]
     if len(sys.argv) not in (2, 3):
-        raise SystemExit("usage: python tools/bench-symbolic.py <main-checkout> [phase6-checkout]")
+        raise SystemExit("usage: python tools/bench-symbolic.py [--cache] <main-checkout> [previous-checkout]")
     paths = [Path(arg).resolve() for arg in sys.argv[1:]] + [ROOT]
     with tempfile.TemporaryDirectory() as tmp:
-        compare([build(repo, Path(tmp) / str(i), i != 0) for i, repo in enumerate(paths)])
+        compare([build(repo, Path(tmp) / str(i), i != 0, cache) for i, repo in enumerate(paths)], cache)

@@ -77,6 +77,14 @@ impl Expr {
 /// Differentiate once per requested column, keeping column order and duplicates.
 /// For non-polynomials use the full derivative rules even for absent symbols.
 pub fn gradient(expr: &Expr, names: &[&str]) -> Vec<Expr> {
+    gradient_with(expr, names, diff)
+}
+
+pub(crate) fn gradient_with(
+    expr: &Expr,
+    names: &[&str],
+    mut derive: impl FnMut(&Expr, &str) -> Expr,
+) -> Vec<Expr> {
     let (vars, poly) = support(expr);
     names
         .iter()
@@ -84,7 +92,7 @@ pub fn gradient(expr: &Expr, names: &[&str]) -> Vec<Expr> {
             if poly && !vars.contains(name) && !cancel::check() {
                 Expr::num(0)
             } else {
-                diff(expr, name)
+                derive(expr, name)
             }
         })
         .collect()

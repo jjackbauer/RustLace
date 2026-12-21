@@ -739,6 +739,7 @@ type Bound = Option<IntervalEnd>;
 
 /// The engine: variables, functions, precision and captured output.
 pub struct Engine {
+    symbolic_cache: lovelace_symbolics::cache::SymbolicCache,
     vars: HashMap<String, Value>,
     funcs: HashMap<String, (Vec<String>, Stmt)>,
     precision: usize,
@@ -829,6 +830,7 @@ impl Engine {
         let dir = std::env::temp_dir().join("lovelace-plots");
         let _ = std::fs::create_dir_all(&dir);
         Engine {
+            symbolic_cache: Default::default(),
             vars: HashMap::new(),
             funcs: HashMap::new(),
             precision: 1000,
@@ -1113,6 +1115,11 @@ impl Engine {
             variables,
             functions,
         }
+    }
+
+    /// Release memoized symbolic transformations without changing interpreter state.
+    pub fn clear_symbolic_cache(&mut self) {
+        self.symbolic_cache.clear();
     }
 
     /// Defines or overwrites a global variable and raises [`VariableChanged`].
