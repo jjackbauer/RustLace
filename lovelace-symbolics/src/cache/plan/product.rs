@@ -4,6 +4,18 @@ mod history;
 mod limbs;
 use super::{Rat, Register, cancel, size};
 use history::{Decision, History, Policy};
+use limbs::Stats;
+
+fn positions(mut mask: u64) -> impl Iterator<Item = usize> {
+    std::iter::from_fn(move || {
+        if mask == 0 {
+            return None;
+        }
+        let pos = mask.trailing_zeros() as usize;
+        mask &= mask - 1;
+        Some(pos)
+    })
+}
 
 /// The left side includes the stable cofactor. Right is nonempty and
 /// excludes the left positions. Both products are invalidated at zero.
@@ -46,6 +58,8 @@ impl Split {
 }
 
 struct Group {
+    dirty: u64,
+    stats: Stats,
     // Membership is by operand position, including duplicate register uses.
     active: Vec<bool>,
     count: usize,
@@ -60,6 +74,8 @@ struct Group {
 
 impl Group {
     fn reset(&mut self) {
+        self.dirty = 0;
+        self.stats = Stats::default();
         self.active.fill(false);
         self.count = 0;
         self.zeros = 0;
@@ -110,8 +126,14 @@ pub(super) struct Products {
 }
 
 impl Products {
+    pub(super) fn mark(&mut self, id: usize, position: usize) {
+        self.groups[id].dirty |= 1 << position;
+    }
+
     pub(super) fn allocate(&mut self, width: usize) -> usize {
         self.groups.push(Group {
+            dirty: 0,
+            stats: Stats::default(),
             active: vec![false; width],
             count: 0,
             first: 0,
@@ -155,7 +177,12 @@ impl Products {
             }
             g.discard_split(&mut self.limbs);
             g.reset();
-            g.zeros = args.iter().filter(|&&j| get(j).is_zero()).count();
+            for &j in args {
+                g.zeros += usize::from(get(j).is_zero());
+                if args.len() <= 64 {
+                    g.stats.push(get(j));
+                }
+            }
             if g.zeros == 0 {
                 return all();
             }
@@ -165,19 +192,50 @@ impl Products {
 
         // The previous register values are valid until this pass ends.
         // Update multiplicities even if the visible product stays zero.
-        let mut mask = 0u64;
+        let mask = std::mem::take(&mut g.dirty);
         let mut changes = 0;
         let mut covered = g.fixed.is_some();
-        for (pos, &j) in args.iter().enumerate() {
-            if let Some(before) = &previous[j] {
-                g.zeros -= usize::from(before.is_zero());
-                g.zeros += usize::from(get(j).is_zero());
-                changes += 1;
-                if args.len() <= 64 {
-                    mask |= 1 << pos;
-                }
-                covered &= g.active[pos];
+        let mut removed = Stats::default();
+        let mut added = Stats::default();
+        let mut visit = |pos: usize, before: &Rat| {
+            let now = get(args[pos]);
+            g.zeros -= usize::from(before.is_zero());
+            g.zeros += usize::from(now.is_zero());
+            changes += 1;
+            covered &= g.active[pos];
+            if args.len() <= 64 {
+                removed.push(before);
+                added.push(now);
             }
+        };
+        if args.len() <= 64 {
+            for pos in positions(mask) {
+                visit(pos, previous[args[pos]].as_ref()?);
+            }
+        } else {
+            for (pos, &j) in args.iter().enumerate() {
+                if let Some(before) = &previous[j] {
+                    visit(pos, before);
+                }
+            }
+        }
+        // Publish even behind a zero, on a covered hit or on an equal output.
+        let retained = g.stats.remove(removed);
+        g.stats = retained.join(added);
+        #[cfg(test)]
+        if args.len() <= 64 {
+            let mut scan = Stats::default();
+            let mut kept = Stats::default();
+            let mut gone = Stats::default();
+            for (pos, &j) in args.iter().enumerate() {
+                assert_eq!(mask & (1 << pos) != 0, previous[j].is_some());
+                scan.push(get(j));
+                match &previous[j] {
+                    Some(value) => gone.push(value),
+                    None => kept.push(get(j)),
+                }
+            }
+            assert_eq!((g.stats, retained, removed), (scan, kept, gone));
         }
         debug_assert!(changes > 0);
         // A stable singleton needs neither history nor a subset check.
@@ -201,9 +259,15 @@ impl Products {
                 g.active.fill(false);
                 g.count = 0;
             }
-            for (pos, &j) in args.iter().enumerate() {
-                if previous[j].is_some() {
+            if mask != 0 {
+                for pos in positions(mask) {
                     g.include(pos);
+                }
+            } else {
+                for (pos, &j) in args.iter().enumerate() {
+                    if previous[j].is_some() {
+                        g.include(pos);
+                    }
                 }
             }
         }
@@ -297,16 +361,26 @@ impl Products {
             // a partitioned fold that excludes the entire union.
             let divide = g.count == changes
                 && !old.is_zero()
-                && limbs::prefer_division(args, slots, previous, old, changes);
+                && retained.prefer_division(removed, old, args.len(), changes);
             let fixed = if divide {
                 self.patched += 1;
                 let mut c = old.clone();
-                for &j in args {
-                    if let Some(before) = &previous[j] {
-                        if cancel::check() {
-                            return None;
+                let mut divide_out = |before: &Rat| {
+                    if cancel::check() {
+                        return None;
+                    }
+                    c = c.div(before)?;
+                    Some(())
+                };
+                if mask != 0 {
+                    for pos in positions(mask) {
+                        divide_out(previous[args[pos]].as_ref()?)?;
+                    }
+                } else {
+                    for &j in args {
+                        if let Some(before) = &previous[j] {
+                            divide_out(before)?;
                         }
-                        c = c.div(before)?;
                     }
                 }
                 c
@@ -697,6 +771,36 @@ mod tests {
                 p.products.groups[0].zeros,
                 3 * usize::from(x.is_zero()) + usize::from(y.is_zero()) + usize::from(z.is_zero())
             );
+        }
+    }
+
+    #[test]
+    fn last_bit_and_repeated_edges_survive_hidden_width_changes() {
+        let mut names = vec!["x"; 64];
+        names[0] = "z";
+        names[1] = "y";
+        names[63] = "y";
+        let mut p = plan(&names);
+        let one = Rat::one();
+        let zero = Rat::zero();
+        let wide = Rat::from_i64(2).pow_i64(512).unwrap();
+        for (z, y) in [
+            (&one, &one),
+            (&zero, &one),
+            (&zero, &wide),
+            (&one, &wide),
+            (&one, &one),
+            (&one, &wide),
+        ] {
+            let args = [("x", &one), ("y", y), ("z", z)];
+            assert_eq!(p.evaluate(&args), Some(z.mul(y).mul(y)));
+            let g = &p.products.groups[0];
+            assert_eq!(g.dirty, 0);
+            let mut expected = Stats::default();
+            for value in std::iter::repeat_n(&one, 61).chain([z, y, y]) {
+                expected.push(value);
+            }
+            assert_eq!(g.stats, expected);
         }
     }
 

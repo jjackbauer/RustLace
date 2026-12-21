@@ -57,7 +57,8 @@ impl Policy {
 
 struct Register {
     op: Op,
-    users: Vec<usize>,
+    // Retain the operand position even when a user is already queued.
+    users: Vec<(usize, usize)>,
     value: Rat,
     pending: bool,
 }
@@ -150,8 +151,8 @@ impl EvaluationPlan {
             Op::Power(i, _) => std::slice::from_ref(i),
             _ => &[],
         };
-        for &i in deps {
-            self.slots[i].users.push(id);
+        for (pos, &i) in deps.iter().enumerate() {
+            self.slots[i].users.push((id, pos));
         }
         self.full_work += op.work();
         self.limbs += size(&value);
@@ -248,8 +249,13 @@ impl EvaluationPlan {
 
     fn enqueue_users(&mut self, i: usize) {
         let (prefix, later) = self.slots.split_at_mut(i + 1);
-        for &j in &prefix[i].users {
+        for &(j, pos) in &prefix[i].users {
             let consumer = &mut later[j - i - 1];
+            if let Op::Product(id, args) = &consumer.op {
+                if args.len() <= 64 {
+                    self.products.mark(*id, pos);
+                }
+            }
             if !consumer.pending {
                 consumer.pending = true;
                 self.queue.push(Reverse(j));

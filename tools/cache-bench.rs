@@ -158,14 +158,24 @@ fn main() {
         "product-retained1024",
         "product-stable1024",
     ] {
-        product(name);
+        product::<10>(name);
+    }
+    for name in ["product-drift32", "product-drift64", "product-steady64"] {
+        if name == "product-drift32" {
+            product::<32>(name);
+        } else {
+            product::<64>(name);
+        }
     }
 }
 
-// Use ten distinct symbols so expansion cannot merge repeated factors into powers.
-fn product(name: &str) {
+// Use distinct symbols so expansion cannot merge repeated factors into powers.
+fn product<const N: usize>(name: &str) {
     use lovelace_symbolics::Rat;
-    let names = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"];
+    let labels: [String; N] = std::array::from_fn(|j| {
+        if N == 10 { ((b'a' + j as u8) as char).to_string() } else { format!("p{j:02}") }
+    });
+    let names: [&str; N] = std::array::from_fn(|j| labels[j].as_str());
     let f = Expr::Mul(names.iter().map(|s| Expr::sym(s)).collect());
     #[cfg(not(feature = "plans"))]
     let tree = lovelace_symbolics::expand(&f);
@@ -176,10 +186,10 @@ fn product(name: &str) {
             cache.expand(&f);
         }
         let graph = cache.expanded_graph(&f).unwrap();
-        assert!(matches!(graph.expression(),Expr::Mul(ref args) if args.len()==10));
+        assert!(matches!(graph.expression(),Expr::Mul(ref args) if args.len()==N));
         graph.compile().unwrap()
     };
-    let fixed: [Rat; 10] = std::array::from_fn(|j| Rat::from_i64(j as i64 + 2));
+    let fixed: [Rat; N] = std::array::from_fn(|j| Rat::from_i64(j as i64 + 2));
     let zero = Rat::zero();
     let fractions: Vec<_> = (2..99)
         .map(|j| Rat::from_i64(-j).div(&Rat::from_i64(j + 1)).unwrap())
@@ -200,7 +210,7 @@ fn product(name: &str) {
     let ratio = wide.div(&power).unwrap();
     let small: Vec<_> = (13..110).map(Rat::from_i64).collect();
     let mut run = |i: usize| {
-        let mut args: [(&str, &Rat); 10] = std::array::from_fn(|j| (names[j], &fixed[j]));
+        let mut args: [(&str, &Rat); N] = std::array::from_fn(|j| (names[j], &fixed[j]));
         let value = Rat::from_i64((i % 97 + 13) as i64);
         let k = match name {
             "product-two" => 2,
@@ -274,11 +284,11 @@ fn product(name: &str) {
                     a.1 = block;
                 }
             }
-            "product-drift" => {
+            "product-drift" | "product-drift32" | "product-drift64" => {
                 // Same rotating masks, but the complement drifts each lap.
                 args[0].1 = &fixed[0];
                 for (j, a) in args.iter_mut().enumerate() {
-                    a.1 = &fractions[((i + 10 - j) / 10) % 97];
+                    a.1 = &fractions[((i + N - j) / N) % 97];
                 }
             }
             "product-pairs" => {

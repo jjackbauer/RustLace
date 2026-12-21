@@ -102,6 +102,9 @@ periodically retries after falling back to ordinary group updates.
 [Phase 17](limb-costs.md) uses operand widths to choose how to recover
 the unchanged product on eligible misses.
 
+[Phase 18](incremental-costs.md) maintains the same cost estimates
+from changed operand positions.
+
 ### Phase 10 benchmark
 
 Use separate worktrees of main at `4bb7f31` and phase 9 at `fd67fe8`.

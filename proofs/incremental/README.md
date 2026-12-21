@@ -369,3 +369,58 @@ estimation errors and the decision cost together fit in F in common units.
 The proof does not calibrate the cost of GCD, allocation or rational
 arithmetic on a processor. The [implementation and measurements](../../docs/limb-costs.md)
 describe the calibration experiment and its limits.
+
+## Phase 18 incremental cost statistics
+
+[IncrementalCosts.lean](IncrementalCosts.lean) imports LimbCosts. From
+this directory run
+
+```sh
+out=$(mktemp -d)
+export LEAN_PATH="$out"
+lean -DwarningAsError=true -o "$out/LimbCosts.olean" LimbCosts.lean
+lean -DwarningAsError=true IncrementalCosts.lean
+```
+
+Write S for the sum of operand widths, P for the sum of products over
+unordered pairs of distinct occurrences, and W for the number of widths
+at least eight. A repeated register counts once per position. For
+disjoint groups A and B, S and W add and the third quantity obeys
+
+    P(A ∪ B) = P(A) + P(B) + S(A) S(B).
+
+**pairs_append**, **concatenate**, **sum_perm** and **invariant** show
+that positions can be partitioned in any order. **inverse** and
+**retained** remove the old changed occurrences from the total, including
+the cross term. **replacement** adds the new ones. **exact_trace** proves
+that the maintained summary equals a fresh summary after any valid
+sequence. Each update must supply the old and new occurrences with a
+common unchanged remainder. Rust tests check this precondition against
+a scan of the operand list.
+
+**same_choice** proves equality with the phase 17 decision for arbitrary
+cost constants. **guard_needed** gives two width lists with identical
+sum and pair score but distinct decisions because one contains an
+eight-limb operand. S and P alone therefore cannot implement that policy
+on all model inputs. The theorem does not assert that three machine
+words are necessary.
+
+**sensitive** and **distinguish** show that varying any one independent
+new width changes the required observation for an exact summary. In a
+deterministic coordinate-query model, skipping an independent coordinate
+leaves the observations unchanged when that coordinate alone varies.
+Hence every coordinate must be read. The O(k) update matches this bound
+for k independently supplied widths. The argument does not apply to
+preaggregated deltas, constrained duplicate writes or a reader required
+only to output the Boolean decision.
+
+**pays** quantifies the separate cost of maintaining the summary. For
+t updates with K changed occurrences in total and m phase 17 scans of
+width n, assign I to setup, S to each old scan position, U to each
+changed occurrence and H to each update. When nS is positive, maintaining
+the summary wins strictly in this accounting exactly when
+
+    m ≥ floor((I + K U + t H) / (n S)) + 1.
+
+In this last formula S denotes a cost. Full refreshes and other costs
+must be accounted for consistently. See [measurements](../../docs/incremental-costs.md).
