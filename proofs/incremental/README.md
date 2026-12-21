@@ -178,3 +178,10 @@ The actual cost of exact division and multiplication varies with bit
 length and cancellation. The model neither fixes that ratio in hardware
 nor proves profitability for every stream. See the
 [phase 13 measurements](../../docs/incremental-products.md).
+
+### Exact information requirements
+
+The [product information theorem](product-information.md) classifies the
+minimal distinctions required to answer up to k indexed writes. It also
+derives the shortest distinguishing sequence and proves how the cost
+changes when true old values are available from operand registers.

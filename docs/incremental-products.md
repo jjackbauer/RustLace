@@ -41,6 +41,10 @@ one division as two multiplications is a heuristic. The proof covers
 exact algebra and a cost model. It does not verify the Rust code or
 predict machine timings.
 
+The [information theorem](../proofs/incremental/product-information.md)
+explains why access to previous register values changes the amount of
+state an exact evaluator must retain.
+
 ## Validation and reproduction
 
 Run the following from phase 13 with sibling worktrees at main
