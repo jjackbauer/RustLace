@@ -1,6 +1,7 @@
 //! Long products keep their nonzero product in factored form: a stable
 //! cofactor and the current values of a group of mutable occurrences.
 mod history;
+mod limbs;
 use super::{Rat, Register, cancel, size};
 use history::{Decision, History, Policy};
 
@@ -294,7 +295,10 @@ impl Products {
             }
             // Division removes only changed factors. A wider group needs
             // a partitioned fold that excludes the entire union.
-            let fixed = if g.count == changes && !old.is_zero() && 3 * changes < args.len() - 1 {
+            let divide = g.count == changes
+                && !old.is_zero()
+                && limbs::prefer_division(args, slots, previous, old, changes);
+            let fixed = if divide {
                 self.patched += 1;
                 let mut c = old.clone();
                 for &j in args {
@@ -396,6 +400,66 @@ mod tests {
                         + g.split.as_ref().map_or(0, |s| s.limbs()))
                     .sum::<usize>()
         );
+    }
+
+    #[test]
+    fn fixed_charge_keeps_two_divisions_for_moderate_inputs() {
+        let mut p = plan(&NAMES);
+        let wide = Rat::from_i64(2).pow_i64(1024).unwrap().add(&Rat::one());
+        let mut v = std::array::from_fn(|_| Rat::from_i64(3));
+        v[0] = wide.clone();
+        check(&mut p, &v);
+        v[0] = Rat::from_i64(5);
+        v[1] = wide;
+        check(&mut p, &v);
+        assert_eq!(p.last_patched_products(), 1);
+    }
+
+    #[test]
+    fn retained_reciprocal_reverses_the_weighted_miss_choice() {
+        let wide = Rat::from_i64(2).pow_i64(8192).unwrap().add(&Rat::one());
+        for cancel in [false, true] {
+            let mut p = plan(&NAMES);
+            let mut v = std::array::from_fn(|_| Rat::from_i64(3));
+            v[0] = wide.clone();
+            if cancel {
+                v[9] = Rat::one().div(&wide).unwrap();
+            }
+            check(&mut p, &v);
+            v[0] = Rat::from_i64(-7);
+            v[1] = wide.clone();
+            check(&mut p, &v);
+            assert!(!p.last_full_pass());
+            // The reciprocal shrinks the old result and makes the retained
+            // fold wider. Both effects favor division in this case.
+            assert_eq!(p.last_patched_products(), usize::from(cancel));
+            assert_eq!(p.products.prepared, !cancel);
+            v[1] = Rat::from_i64(5);
+            check(&mut p, &v);
+            assert_eq!(p.last_cofactor_hits(), 1);
+        }
+    }
+
+    #[test]
+    fn three_small_removals_pay_only_with_a_wide_complement() {
+        for large in [false, true] {
+            let mut p = plan(&NAMES);
+            let mut v = std::array::from_fn(|_| Rat::from_i64(3));
+            if large {
+                v[5..].fill(Rat::from_i64(2).pow_i64(256).unwrap().add(&Rat::one()));
+            }
+            check(&mut p, &v);
+            v[..3].fill(Rat::from_i64(-2));
+            check(&mut p, &v);
+            assert!(!p.last_full_pass());
+            assert_eq!(p.last_patched_products(), usize::from(large));
+            v[0] = Rat::zero();
+            check(&mut p, &v);
+            v[4] = Rat::from_i64(11);
+            check(&mut p, &v);
+            v[0] = Rat::from_i64(7);
+            check(&mut p, &v);
+        }
     }
 
     #[test]

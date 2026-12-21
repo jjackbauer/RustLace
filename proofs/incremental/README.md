@@ -320,3 +320,52 @@ D = 0. Costs of changes that persist beyond a decision must be included
 in these charges. The unconditional result bounds probe counts. It gives
 no unconditional bound on elapsed time or arbitrary-precision arithmetic.
 See the [implementation and measurements](../../docs/bounded-policy.md).
+
+## Phase 17 limb-weighted arithmetic
+
+[LimbCosts.lean](LimbCosts.lean) uses Std. Run
+`lean -DwarningAsError=true LimbCosts.lean` from this directory.
+
+Count the base-2⁶⁴ limbs in a rational's numerator magnitude and
+denominator together. **component** and **width** show that the output
+width of a reduced product is at most the sum of the input widths,
+given the component bounds and minimal output widths. For division,
+exchange the second numerator and denominator after excluding zero.
+
+For an initial width s and successive factor widths X, charge the
+product of the input widths at each operation and let the running width
+grow by addition. **decompose** gives the closed form
+
+    sweep(s, X) = s · sum(X) + pairs(X)
+    pairs(X) = sum of X[i] · X[j] over i < j
+
+**combine** decomposes a run at any split. **upper** bounds the sum of
+actual width products by the additive estimate even when cancellation
+reduces intermediate widths. Comparing two upper bounds alone cannot
+order the actual costs.
+
+Let D be the old result width, R the old widths at removed occurrences
+and K the retained widths. The two routes construct the same cofactor,
+then multiply in the new active values. That shared tail cancels.
+**profitable** and **threshold** give the exact strict comparison and
+cutoff on D in the pure model. **reversal** shows why counts alone
+are insufficient. **reciprocal_example** shows how a retained reciprocal
+can favor division.
+
+**hybrid** adds a fixed charge C per weighted call. With a switching
+margin F, moving from a rebuild to division pays in this model exactly when
+
+    2 · (D · sum(R) + pairs(R) + C · |R|) + F
+      < pairs(K) + C · (|K| − 1).
+
+**keep_division** quantifies when saving fixed charges offsets higher
+limb work. **fixed_reversal** gives a concrete change of decision.
+**implements_select** verifies the two branches of the modeled Boolean
+selector. **no_regret** bounds its selected estimate by both the incumbent
+estimate and the cheaper estimate plus F. Selection overhead is separate.
+**robust** transfers a strict switch to real savings if the two one-sided
+estimation errors and the decision cost together fit in F in common units.
+
+The proof does not calibrate the cost of GCD, allocation or rational
+arithmetic on a processor. The [implementation and measurements](../../docs/limb-costs.md)
+describe the calibration experiment and its limits.

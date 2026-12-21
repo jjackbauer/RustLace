@@ -43,10 +43,10 @@ def compare(bins, cache=False):
                 if signatures.setdefault(name, result) != result:
                     raise ValueError(f"{name}: {signatures[name]} != {result}")
                 samples[k].setdefault(name, []).append(int(ns))
-    labels = ["main", "phase14" if cache else "phase6"] if len(bins) == 3 else ["main"]
+    labels = ["main", "phase16" if cache else "phase6"] if len(bins) == 3 else ["main"]
     if len(bins) == 4:
-        labels = ["main", "phase14", "phase15"]
-    print("case", *(s + "_ns" for s in labels), "phase16_ns" if cache else "phase7_ns", *("vs_" + s for s in labels))
+        labels = ["main", "phase15", "phase16"]
+    print("case", *(s + "_ns" for s in labels), "phase17_ns" if cache else "phase7_ns", *("vs_" + s for s in labels))
     if not signatures:
         raise ValueError("no samples")
     for name in signatures:
@@ -61,7 +61,7 @@ if __name__ == "__main__":
     if cache:
         del sys.argv[1]
     if len(sys.argv) not in (2, 3) and not (cache and len(sys.argv) == 4):
-        raise SystemExit("usage: python tools/bench-symbolic.py [--cache] <main-checkout> [phase14-checkout] [phase15-checkout]")
+        raise SystemExit("usage: python tools/bench-symbolic.py [--cache] <main-checkout> [previous-checkout] [phase16-checkout]")
     paths = [Path(arg).resolve() for arg in sys.argv[1:]] + [ROOT]
     with tempfile.TemporaryDirectory() as tmp:
         compare([build(repo, Path(tmp) / str(i), i != 0, cache) for i, repo in enumerate(paths)], cache)

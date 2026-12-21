@@ -1,4 +1,4 @@
-//! Compare Engine calls and a separate direct API workload across three revisions.
+//! Compare Engine calls and a separate direct API workload across revisions.
 use lovelace_lang::{Engine, Value};
 use lovelace_symbolics::Expr;
 use std::{
@@ -148,6 +148,15 @@ fn main() {
         "product-disjoint",
         "product-shrink",
         "product-drift",
+        "product-mobile32",
+        "product-mobile256",
+        "product-mobile1024",
+        "product-mobile8192",
+        "product-ratio512",
+        "product-cancel512",
+        "product-retained256",
+        "product-retained1024",
+        "product-stable1024",
     ] {
         product(name);
     }
@@ -175,6 +184,21 @@ fn product(name: &str) {
     let fractions: Vec<_> = (2..99)
         .map(|j| Rat::from_i64(-j).div(&Rat::from_i64(j + 1)).unwrap())
         .collect();
+    // Keep large input construction outside timed calls. The moving value
+    // leaves a different small integer behind on each lap.
+    let bits = match name {
+        "product-mobile32" => 32,
+        "product-mobile256" | "product-retained256" => 256,
+        "product-mobile1024" | "product-stable1024" | "product-retained1024" => 1024,
+        "product-mobile8192" => 8192,
+        "product-ratio512" | "product-cancel512" => 512,
+        _ => 1,
+    };
+    let power = Rat::from_i64(2).pow_i64(bits).unwrap();
+    let wide = power.add(&Rat::one());
+    let inverse = Rat::one().div(&wide).unwrap();
+    let ratio = wide.div(&power).unwrap();
+    let small: Vec<_> = (13..110).map(Rat::from_i64).collect();
     let mut run = |i: usize| {
         let mut args: [(&str, &Rat); 10] = std::array::from_fn(|j| (names[j], &fixed[j]));
         let value = Rat::from_i64((i % 97 + 13) as i64);
@@ -188,6 +212,24 @@ fn product(name: &str) {
             arg.1 = &value;
         }
         match name {
+            "product-mobile32" | "product-mobile256" | "product-mobile1024"
+            | "product-mobile8192" | "product-ratio512" | "product-cancel512" => {
+                let n = if name == "product-cancel512" { 9 } else { 10 };
+                for (j, a) in args[..n].iter_mut().enumerate() {
+                    a.1 = &small[((i + n - j) / n) % 97];
+                }
+                args[i % n].1 = if name == "product-ratio512" { &ratio } else { &wide };
+                if n == 9 { args[9].1 = &inverse; }
+            }
+            "product-retained256" | "product-retained1024" => {
+                // Three changes per step among five positions. No stable
+                // pair of masks, and five large factors remain untouched.
+                for (j, a) in args[..5].iter_mut().enumerate() {
+                    a.1 = &small[((3*i + 5 - j) / 5) % 97];
+                }
+                for a in &mut args[5..] { a.1 = &wide; }
+            }
+            "product-stable1024" => args[9].1 = &wide,
             "product-fraction" => args[0].1 = &fractions[i % 97],
             "product-zero-held" => args[9].1 = &zero,
             "product-zero-cross" if i % 2 == 0 => args[0].1 = &zero,
