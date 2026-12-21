@@ -3,6 +3,8 @@
 Symbolic expressions: canonical construction, term ordering, printing, differentiation, series,
 polynomial algebra and the cooperative cancellation token.
 
+See [symbolic analysis](../symbolic-interaction.md) for structural dependencies, sparse differentiation and Boolean interaction rank.
+
 ## Purpose
 
 An expression is rebuilt into a canonical sum of terms, like terms are collected, and the printer

@@ -22,13 +22,13 @@ used by the examples. For syntax and exhaustive argument names, consult the
 | Family (`module`) | Builtins | Builtin categories it spans | Page |
 | --- | --- | --- | --- |
 | DSP (`DSP`) | 16 | `DSP` | [dsp.md](dsp.md) |
-| Symbolics (`Symbolics`) | 59 | `Symbolics` 40, `Calculus` 10, `Solving` 4, `Optimization` 2, `Introspection` 2, `Numerics` 1 | [symbolics.md](symbolics.md) |
+| Symbolics (`Symbolics`) | 61 | `Symbolics` 40, `Calculus` 10, `Solving` 4, `Optimization` 2, `Introspection` 4, `Numerics` 1 | [symbolics.md](symbolics.md) |
 | MathIR (`MathIR`) | 5 | `Compilation` | [mathir.md](mathir.md) |
 | Systems (`Systems`) | 10 | `Systems` | [systems.md](systems.md) |
 | Core (`Core`) | 46 | `Arrays` 23, `Numerics` 11, `Linear Algebra` 8, `Introspection` 3, `Language` 1 | — |
 
-`46 + 16 + 59 + 5 + 10 = 136`, which is exactly what `lovelace-run --functions` reports
-(`total: 136`) and what the execution envelope's `functions` array contains.
+`46 + 16 + 61 + 5 + 10 = 138`, which is exactly what `lovelace-run --functions` reports
+(`total: 138`) and what the execution envelope's `functions` array contains.
 
 ## The `module` field
 
@@ -43,7 +43,7 @@ pub module: &'static str,
 
 | Family | `module` value | Count |
 | --- | --- | --- |
-| Symbolics | `"Symbolics"` | 59 |
+| Symbolics | `"Symbolics"` | 61 |
 | DSP | `"DSP"` | 16 |
 | MathIR | `"MathIR"` | 5 |
 | Core | `"Core"` | 46 |

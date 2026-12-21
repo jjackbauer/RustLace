@@ -26,7 +26,7 @@ fn help_overview() -> String {
         "  Optimization     2 function(s)",
         "  Compilation      5 function(s)",
         "  DSP              16 function(s)",
-        "  Introspection    5 function(s)",
+        "  Introspection    7 function(s)",
         "  Systems          10 function(s)",
         "",
         "help <category>       list a category's functions",

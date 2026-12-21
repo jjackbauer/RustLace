@@ -319,13 +319,13 @@ def self_test(root: Path) -> int:
              "| \x60lovelace-rational\x60 |", "| \x60lovelace-rational-old\x60 |"),
             ("build-count", "docs/build-and-run.md", "fourteen members", "twelve members"),
             ("skill-count", "README.md", "eight task skills", "nine task skills"),
-            ("corpus-count", "README.md", "for 234 records", "for 231 records"),
+            ("corpus-count", "README.md", "for 236 records", "for 231 records"),
             ("tutorial-version", "docs/tutorials/linear-algebra.md",
              "checked-out RustLace development revision", "RustLace 0.4.1"),
             ("normative-corpus-count", "CONTRACT.md",
-             "lang.json` holds 114 records", "lang.json` holds 111 records"),
+             "lang.json` holds 116 records", "lang.json` holds 111 records"),
             ("parity-inventory", "docs/parity-with-studio.md",
-             "lang.json` – 114 records", "lang.json` – 111 records"),
+             "lang.json` – 116 records", "lang.json` – 111 records"),
         ]
         # An agent must not be able to silence a failing example simply by
         # inserting a not-run annotation while leaving other examples green.

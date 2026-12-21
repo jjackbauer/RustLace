@@ -1,6 +1,6 @@
 # Symbolics (`Lovelace.Symbolics`)
 
-**59 builtins.** The largest family in the engine — exact computer algebra, from `diff` to
+**61 builtins.** The largest family in the engine — exact computer algebra, from `diff` to
 Gröbner-basis system solving.
 
 ## Purpose
@@ -11,20 +11,20 @@ Symbolics is the exact algebra family: expression construction (`symbol`, the fo
 calculus (`diff`, `integrate`, `series`, `limit`), rewriting (`simplify`, `expand`, `factor`,
 `cancel`, `apart`, `collect`), equation solving (`solve`, `solve_system`), a few numeric bridges
 (`evalf`, `subs`), optimization for evaluation (`optimize`), and introspection (`capabilities`,
-`latex`).
+`dependencies`, `interaction_rank`, `latex`).
 
 Every value it produces is a `Value::Symbolic` holding a canonical expression from
 [`lovelace-symbolics`](../../lovelace-symbolics/src/lib.rs). Structure is canonical, not textual:
 `x*2 + 3*x` is `5*x`, and `x + 0` is `x`. There is no floating point anywhere in the path; the
 numeric bridge `evalf` produces exact `Real` decimal expansions, not doubles.
 
-It contributes **59** of the engine's 136 builtins. It is declared by the `module` field in
-[`lovelace-lang/src/registry.rs`](../../lovelace-lang/src/registry.rs): 59 `module: "Symbolics"`
+It contributes **61** of the engine's 138 builtins. It is declared by the `module` field in
+[`lovelace-lang/src/registry.rs`](../../lovelace-lang/src/registry.rs): 61 `module: "Symbolics"`
 descriptors.
 
-One trap when counting: the family is **not** the `Symbolics` category. Its 59 builtins are spread
-over six categories — 40 `Symbolics`, 10 `Calculus`, 4 `Solving`, 2 `Optimization`, 2
-`Introspection` (`capabilities`, `latex`) and 1 `Numerics` (`evalf`). `diff` and `integrate` are
+One trap when counting: the family is **not** the `Symbolics` category. Its 61 builtins are spread
+over six categories — 40 `Symbolics`, 10 `Calculus`, 4 `Solving`, 2 `Optimization`, 4
+`Introspection` (`capabilities`, `dependencies`, `interaction_rank`, `latex`) and 1 `Numerics` (`evalf`). `diff` and `integrate` are
 Calculus, `optimize` is Optimization, yet all are this family. The `module` field is the family key;
 `category` is a browsing label. The `--functions` listing prints only `category`, so it cannot be
 used to reconstruct family membership — `--function <name>`, the execution envelope and the
@@ -34,7 +34,7 @@ registry source carry `module`.
 
 | Path | What is there |
 | --- | --- |
-| `lovelace-lang/src/registry.rs` | the 59 descriptors, `module: "Symbolics"` |
+| `lovelace-lang/src/registry.rs` | the 61 descriptors, `module: "Symbolics"` |
 | `lovelace-lang/src/builtins.rs` | dispatch arms and the symbolic builtin implementations |
 | `lovelace-lang/src/context.rs` | the caller-supplied assumption `Context` (a typed core API) |
 | `lovelace-symbolics/src/lib.rs` | canonical `Expr`, the algebra |
@@ -63,7 +63,7 @@ The `lovelace-symbolics` crate carries its own batch modules (`round67_polynomia
 
 ### How it is available
 
-`Engine::new()` exposes every registered builtin, so all 59 names are live in every engine,
+`Engine::new()` exposes every registered builtin, so all 61 names are live in every engine,
 `lovelace-run` invocation and desktop session; there is no flag that removes a family and no
 enabled-family set.
 
@@ -112,6 +112,7 @@ metadata; every row was executed and its typed result is in the [verified-call a
 | `complex` | 0 | - | Domain | The complex domain value (the solve default). |
 | `cos` | 1 | `x` | Symbolic | The cosine function. |
 | `cosh` | 1 | `x` | Symbolic | The hyperbolic cosine. |
+| `dependencies` | 1 | `expr` | Dependencies | Free symbols, occurrence counts and polynomial eligibility. |
 | `diff` | 2 | `f`, `x` | Symbolic | Derivative of f with respect to x. |
 | `evalf` | 2 | `f`, `digits` | Real \| Complex | Numerically evaluates a symbolic expression to the given number of decimal places. The count is honoured for an already-numeric argument too: such an argument is truncated to the requested count instead of being passed through at the ambient precision, so evalf(sqrt(2), 5) and evalf(1/3, 5) answer alike. The DECIMAL PLACES are COMPUTED, not merely printed: the evaluation runs at the requested count plus the integer digits of the result plus a guard, so a value with k integer digits keeps all N of its decimals (evalf(sinh(34/3), 30) answers 41780.548053564065925188446077567339), and the published count is bounded by the builtin's own 1000-place computation cap: a request above 1000 answers a value carrying at most 1000 decimal places (a request the builtin CAN honour in full is never reduced, and an exact answer stays exact), so the value that was cut says so on the wire — truncated: true, truncationReason: digit-cap, budget: 1000 — instead of crossing as if the count had been honoured. |
 | `exp` | 1 | `x` | Symbolic | The exponential function, exp(x). |
@@ -122,6 +123,7 @@ metadata; every row was executed and its typed result is in the [verified-call a
 | `integer` | 0 | - | Domain | The integer domain value (symbol(name, integer)). |
 | `integrate` | 2 | `f`, `x` | Symbolic | Indefinite integral of f with respect to x; every closed form is differentiated and verified. |
 | `integrate_full` | 2 | `f`, `x` | IntegrationResult | Structured integration: an IntegrationResult record with status (SolvedExact/SolvedConditional/Unevaluated), the antiderivative, its conditions, and the self-verification flag. |
+| `interaction_rank` | 3 | `tests`, `data`, `witness` | Natural | Centered binary rank under shared assignments. |
 | `jacobian` | 2 | `fs`, `vars` | Array | Jacobian matrix (first derivatives) of the function vector in the given variables. |
 | `latex` | 1 | `expr` | Text | Renders an expression as LaTeX source. This is the printer's LaTeX mode, not a second printer: it shares the precedence table and the structural decisions of the pretty form, so the two can never describe different expressions. |
 | `limit` | 3 | `f`, `x`, `x0` | LimitResult | Two-sided limit of f as x → x0, returned as the SAME LimitResult record limit_full returns: status, exists, the two-sided value and its conditions, the left/right one-sided values each with the side constraint it holds under, exactness and diagnostics. Nothing has to be parsed out of prose. |
@@ -205,7 +207,7 @@ The worked examples below show each of these in the observed output.
 
 - **No linear algebra.** `det`, `eig_sym`, `inv`, `inv_full`, `linsolve`, `linsolve_full`,
   `matrix_rank`, `trace` and `matmul` are all **Core** (`module: "Core"`), even though `linsolve` is
-  the symbolic Bareiss solver. They are available on every engine and are not part of the 59.
+  the symbolic Bareiss solver. They are available on every engine and are not part of the 61.
 - **No general eigen-decomposition.** `eig_sym` is the core, real-symmetric-only eigensolver; there
   is no `eigen`, `eigenvalue`, `eigenvector` or general decomposition builtin anywhere in the
   registry — and the C# Studio it descends from had none either. Do not expect SVD/QR/LU/cholesky
@@ -218,7 +220,7 @@ The worked examples below show each of these in the observed output.
   negative base under the principal square root *is* supported, e.g. `sqrt(-4)` → `2*i`).
 - **No numeric root-finding or quadrature.** `evalf` evaluates closed forms; there is no Newton
   iteration or adaptive integration entry point.
-- **`inspect`, `type`, `print` are core** Introspection builtins, not Symbolics — only `capabilities`
+- **`inspect`, `type`, `print` are core** Introspection builtins, not Symbolics — `capabilities`, `dependencies`, `interaction_rank`
   and `latex` belong to the family.
 - **`plot` is core `Language`**, and `capabilities()` advertises it as refusing symbolic
   arguments (`plot.symbolic-expression`); this family draws nothing.
@@ -370,6 +372,7 @@ are marked `...`; the worked examples above show full records.
 | `complex` | `x = symbol("x"); solve(x^2 + 1 == 0, x, complex)` | = SolveResult(status: Solved, variable: x, domain: complex, complete: True, completeness: Complete, solutions: [Solution(value: i, conditions: [], mul... |
 | `cos` | `x = symbol("x"); cos(x)` | = cos(x) (Symbolic) |
 | `cosh` | `x = symbol("x"); cosh(x)` | = cosh(x) (Symbolic) |
+| `dependencies` | `x = symbol("x"); dependencies(x)` | = Dependencies(symbols: [x], occurrences: [1], polynomial: True) (Dependencies) |
 | `diff` | `x = symbol("x"); diff(x^3 + 2*x^2 + 5*x + 7, x)` | = 3*x^2 + 4*x + 5 (Symbolic) |
 | `evalf` | `evalf(sqrt(2), 30)` | = 1.414213562373095048801688724209 (Real) |
 | `exp` | `x = symbol("x"); exp(x)` | = exp(x) (Symbolic) |
@@ -380,6 +383,7 @@ are marked `...`; the worked examples above show full records.
 | `integer` | `symbol("n", integer)` | = n (Symbolic) |
 | `integrate` | `x = symbol("x"); integrate(2*x*cos(x^2), x)` | = sin(x^2) (Symbolic) |
 | `integrate_full` | `x = symbol("x"); integrate_full(x^2, x)` | = IntegrationResult(status: SolvedExact, expression: 1/3*x^3, conditions: [], verified: True, method: table, verification_method: differentiation+expa... |
+| `interaction_rank` | `x = symbol("x"); y = symbol("y"); interaction_rank(x*y,[x],[y])` | = 1 (Natural) |
 | `jacobian` | `x = symbol("x"); y = symbol("y"); jacobian([x*y, x+y], [x, y])` | = [[y, x], [1, 1]] (Array) |
 | `latex` | `x = symbol("x"); y = symbol("y"); latex((x + 1)/y)` | = \frac{x + 1}{y} |
 | `limit` | `x = symbol("x"); limit(sin(x)/x, x, 0)` | = LimitResult(status: Value, exists: True, value: 1, left: , left_conditions: [], right: , right_conditions: [], conditions: [], exactness: Exact, dia... |

@@ -1663,26 +1663,27 @@ pub fn call(
             const VARS: &str = "a list of parameter symbols, e.g. [x, y]";
             let funcs = argument_list(name, 1, FUNCS, &args[0])?;
             let vars = argument_list(name, 2, VARS, &args[1])?;
-            let mut rows: Vec<Value> = Vec::new();
-            for f in &funcs {
+            let size = ensure_allocation(name, &[funcs.len() as u64, vars.len() as u64])?;
+            let mut flat = Vec::with_capacity(size);
+            let mut names = Vec::new();
+            for (i, f) in funcs.iter().enumerate() {
                 let fe = as_expr(f).ok_or_else(|| shape_failure(name, 1, FUNCS, &args[0]))?;
-                let mut row: Vec<Value> = Vec::new();
-                for v in &vars {
-                    let name = match v {
-                        Value::Symbolic(Sym::Sym(n)) => n.clone(),
-                        _ => return Err(shape_failure("jacobian", 2, VARS, &args[1])),
-                    };
-                    row.push(Value::Symbolic(lovelace_symbolics::diff(&fe, &name)));
+                if i == 0 {
+                    for v in &vars {
+                        let Value::Symbolic(Sym::Sym(n)) = v else {
+                            return Err(shape_failure(name, 2, VARS, &args[1]));
+                        };
+                        names.push(n.as_str());
+                    }
                 }
-                rows.push(Value::Vector(row));
+                checkpoint()?;
+                flat.extend(
+                    lovelace_symbolics::dependencies::gradient(&fe, &names)
+                        .into_iter()
+                        .map(Value::Symbolic),
+                );
             }
             let cols = vars.len();
-            let mut flat: Vec<Value> = Vec::new();
-            for r in &rows {
-                if let Value::Vector(cells) = r {
-                    flat.extend(cells.clone());
-                }
-            }
             Ok(Value::Array(
                 NdArray::from_vec(vec![funcs.len(), cols], flat).map_err(array_error)?,
             ))
@@ -1692,21 +1693,23 @@ pub fn call(
             let f = as_expr(&args[0])
                 .ok_or_else(|| LangError::plain("hessian needs an expression."))?;
             let vars = flatten_values(&args[1])?;
-            let names: Vec<String> = vars
+            let names: Vec<&str> = vars
                 .iter()
                 .map(|v| match v {
-                    Value::Symbolic(Sym::Sym(n)) => Ok(n.clone()),
+                    Value::Symbolic(Sym::Sym(n)) => Ok(n.as_str()),
                     _ => Err(LangError::plain("hessian needs variables.")),
                 })
                 .collect::<Result<_, _>>()?;
             let n = names.len();
-            let mut flat: Vec<Value> = Vec::with_capacity(n * n);
-            for i in 0..n {
-                for j in 0..n {
-                    let first = lovelace_symbolics::diff(&f, &names[i]);
-                    let second = lovelace_symbolics::diff(&first, &names[j]);
-                    flat.push(Value::Symbolic(second));
-                }
+            let size = ensure_allocation(name, &[n as u64, n as u64])?;
+            let mut flat = Vec::with_capacity(size);
+            for first in lovelace_symbolics::dependencies::gradient(&f, &names) {
+                checkpoint()?;
+                flat.extend(
+                    lovelace_symbolics::dependencies::gradient(&first, &names)
+                        .into_iter()
+                        .map(Value::Symbolic),
+                );
             }
             Ok(Value::Array(
                 NdArray::from_vec(vec![n, n], flat).map_err(array_error)?,
@@ -2081,6 +2084,75 @@ pub fn call(
                 out.push(result.into_value(digits)?);
             }
             Ok(Value::Vector(out))
+        }
+        "dependencies" => {
+            arity(1)?;
+            let expr = as_expr(&args[0]).ok_or_else(|| {
+                shape_failure(name, 1, "a numeric or symbolic expression", &args[0])
+            })?;
+            let dependencies = expr.dependencies();
+            let (symbols, counts) = dependencies
+                .occurrences
+                .into_iter()
+                .map(|(s, n)| (Value::Text(s), Value::Natural(Nat::from_u64(n as u64))))
+                .unzip();
+            Ok(Value::Record(
+                "Dependencies".into(),
+                vec![
+                    ("symbols".into(), Value::Vector(symbols)),
+                    ("occurrences".into(), Value::Vector(counts)),
+                    ("polynomial".into(), Value::Boolean(dependencies.polynomial)),
+                ],
+            ))
+        }
+        "interaction_rank" => {
+            use lovelace_symbolics::interaction::{AnalysisError, analyze};
+            arity(3)?;
+            const TESTS: &str = "a Boolean polynomial or a list of Boolean predicates";
+            let test = |v: &Value| match v {
+                Value::Boolean(b) => Ok(Sym::num(i64::from(*b))),
+                Value::Symbolic(_) | Value::Natural(_) | Value::Integer(_) => {
+                    as_expr(v).ok_or_else(|| shape_failure(name, 1, TESTS, v))
+                }
+                _ => Err(shape_failure(name, 1, TESTS, v)),
+            };
+            let tests = match &args[0] {
+                Value::Vector(_) | Value::Array(_) => argument_list(name, 1, TESTS, &args[0])?
+                    .iter()
+                    .map(test)
+                    .collect::<Result<Vec<_>, _>>()?,
+                v => vec![test(v)?],
+            };
+            let names = |i: usize| {
+                let expected = "a list of symbols";
+                argument_list(name, i, expected, &args[i - 1])?
+                    .into_iter()
+                    .map(|v| match v {
+                        Value::Symbolic(Sym::Sym(s)) => Ok(s),
+                        _ => Err(shape_failure(name, i, expected, &args[i - 1])),
+                    })
+                    .collect::<Result<Vec<_>, _>>()
+            };
+            let data = names(2)?;
+            let witness = names(3)?;
+            let report = analyze(
+                &tests,
+                &data.iter().map(String::as_str).collect::<Vec<_>>(),
+                &witness.iter().map(String::as_str).collect::<Vec<_>>(),
+            )
+            .map_err(|err| match err {
+                AnalysisError::Cancelled => cancelled_error(),
+                AnalysisError::Limit => {
+                    LangError::coded(err.to_string(), pos, "AllocationRefused", "BudgetExceeded")
+                }
+                _ => LangError::coded(
+                    format!("{name}(): {err}"),
+                    pos,
+                    "InvalidOperation",
+                    "DomainError",
+                ),
+            })?;
+            Ok(Value::Natural(Nat::from_u64(report.rank as u64)))
         }
         "inspect" => {
             arity(1)?;

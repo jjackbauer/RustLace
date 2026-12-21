@@ -89,7 +89,7 @@ carries the measured aggregate with its commit SHA, OS, command and date, keeps 
 Windows desktop observations separate, and distinguishes older ignored-test observations from current measurements. Read the count from a
 run at the commit you are changing; do not quote a historical total as current.
 `--gui-selftest` gives 20 checks, 0 failed on both platforms; `--selftest` gives 15 checks on
-Windows and 14 plus a named `no-network-imports` skip on Linux; the corpus gives 234 passed, 0
+Windows and 14 plus a named `no-network-imports` skip on Linux; the corpus gives 236 passed, 0
 failed. A run that needs the application directory needs it writable:
 set `APPDATA` on Windows, or `XDG_CONFIG_HOME`/`HOME` on Linux, to a scratch directory first.
 
@@ -182,7 +182,7 @@ and the decision records under `docs/adr/`. The screenshots and their capture me
 
 Fixtures live where the consuming test resolves them:
 
-- `parity/corpus/lang.json`, `parity/corpus/symbolics.json` and `parity/corpus/systems.json` - the 234-record documentation
+- `parity/corpus/lang.json`, `parity/corpus/symbolics.json` and `parity/corpus/systems.json` - the 236-record documentation
   corpus read by `lovelace-corpus`; `knowledge-graph-demo.json` at the root is the frozen knowledge
   graph (seed 20240617) read by `lovelace-know`.
 - `docs/goal-desktop-v4/journeys.md`, `platform-matrix.md`, `reference/REF-*.json` and

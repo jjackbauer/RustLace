@@ -478,6 +478,21 @@ pub static BUILTINS: &[BuiltinInfo] = &[
         examples: &["delay([1, 2, 3], 1)"],
     },
     BuiltinInfo {
+        name: "dependencies",
+        parameters: &["expr"],
+        min_arity: 1,
+        parameter_count: 1,
+        variadic: false,
+        module: "Symbolics",
+        category: "Introspection",
+        summary: Some(
+            "Free symbols, occurrence counts and polynomial eligibility on the stored expression.",
+        ),
+        return_kind: Some("Dependencies"),
+        related: &["inspect"],
+        examples: &["dependencies(x*y + x)"],
+    },
+    BuiltinInfo {
         name: "det",
         parameters: &["m"],
         min_arity: 1,
@@ -862,6 +877,21 @@ pub static BUILTINS: &[BuiltinInfo] = &[
         return_kind: Some("IntegrationResult"),
         related: &["integrate"],
         examples: &["integrate_full(x^2, x)"],
+    },
+    BuiltinInfo {
+        name: "interaction_rank",
+        parameters: &["tests", "data", "witness"],
+        min_arity: 3,
+        parameter_count: 3,
+        variadic: false,
+        module: "Symbolics",
+        category: "Introspection",
+        summary: Some(
+            "Exact centered binary rank across disjoint symbol groups. A list of predicates means conjunction.",
+        ),
+        return_kind: Some("Natural"),
+        related: &["dependencies"],
+        examples: &["interaction_rank(x*y, [x], [y])"],
     },
     BuiltinInfo {
         name: "inv",

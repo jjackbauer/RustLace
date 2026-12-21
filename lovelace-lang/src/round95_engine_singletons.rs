@@ -303,8 +303,8 @@ fn arityproperty_declared_arity_travels_with_every_builtin() {
     }
 
     assert_eq!(
-        checked, 136,
-        "every one of the 136 published builtins carries its declaration"
+        checked, 138,
+        "every one of the 138 published builtins carries its declaration"
     );
 }
 

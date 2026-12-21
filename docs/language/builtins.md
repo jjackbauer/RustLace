@@ -1,6 +1,6 @@
 # Builtins
 
-The engine ships **136 builtins** in **12 categories**. This page is the catalogue: one table per
+The engine ships **138 builtins** in **12 categories**. This page is the catalogue: one table per
 category with each builtin's name, declared arity, and parameter names, followed by prose for the
 important families.
 
@@ -11,8 +11,8 @@ the current tree:
 cargo run -p lovelace-run -- --functions --function-limit 500
 ```
 
-The observed envelope reports `"total": 136`, `"returned": 136`, `"truncated": false`. The
-category counts below sum to 136.
+The observed envelope reports `"total": 138`, `"returned": 138`, `"truncated": false`. The
+category counts below sum to 138.
 
 ## Purpose
 
@@ -54,11 +54,11 @@ the relevant function's limitations.
 | Solving | 4 | scalar and polynomial-system solving |
 | Compilation | 5 | MathIR lowering, compilation, kernel evaluation |
 | DSP | 16 | transforms, convolution, filters, signal constructors |
-| Introspection | 5 | `type`, `inspect`, `latex`, `print`, `capabilities` |
+| Introspection | 7 | `dependencies`, `interaction_rank`, `type`, `inspect`, `latex`, `print`, `capabilities` |
 | Language | 1 | `plot` |
 | Systems | 10 | queueing, operational laws, open networks, exact MVA, bottlenecks, sweeps |
 | Optimization | 2 | expression optimization and its structured form |
-| **Total** | **136** | |
+| **Total** | **138** | |
 
 ## Inputs
 
@@ -92,7 +92,7 @@ or `InvalidOperation` / `DomainError` for a value that is outside the operation'
 
 Builtins are names, not values. `sqrt` without a call is an undefined variable, and a user
 function with the same name shadows the builtin because user functions are resolved first. The one
-static registry exposes all 136 names in every engine: `Engine::new()` is the only constructor and
+static registry exposes all 138 names in every engine: `Engine::new()` is the only constructor and
 there is no reduced or bare engine.
 
 ### Full catalogue
@@ -274,12 +274,14 @@ structured record with its solver provenance.
 | `sys_station` | 3-4 | name, service_time, visits, servers_or_delay |
 | `sys_sweep` | 4 | network, from, to, step |
 
-#### Introspection (5 builtins)
+#### Introspection (7 builtins)
 
 | Name | Arity | Parameters |
 |---|---|---|
 | `capabilities` | 0 | &mdash; |
+| `dependencies` | 1 | expr |
 | `inspect` | 1 | x |
+| `interaction_rank` | 3 | tests, data, witness |
 | `latex` | 1 | expr |
 | `print` | 0+ | values |
 | `type` | 1 | x |
@@ -452,7 +454,11 @@ argument is a count it produces the impulse response of that length (`filter([1]
 `scale`, `disp`, `n`, `seed`, with the shorter call forms filling in the defaults. `cosine`,
 `exponential`, and `powerseries` are sequence constructors.
 
-### Introspection (5)
+### Introspection (7)
+
+`dependencies(expr)` counts free names in the stored expression.
+`interaction_rank(tests,data,witness)` computes the centered binary rank of a Boolean
+polynomial or conjunction. See [examples and limits](../symbolic-interaction.md).
 
 `type(x)` returns the value-kind name (or record/enum type name). `inspect(x)` returns an
 `Inspection` record with type, domain, exactness, free symbols, node count, canonical and pretty
@@ -550,7 +556,7 @@ non-error results are demonstrated in the Examples section.
   back with `re`, `im`, `conj` and `abs`.
 - **Builtins are names, not values.** `sqrt` cannot be passed as an argument or stored; a user
   function with the same name shadows the builtin because user functions resolve first.
-- **One static registry.** `Engine::new()` exposes all 136 builtins; the descriptor's `module`
+- **One static registry.** `Engine::new()` exposes all 138 builtins; the descriptor's `module`
   label groups a function for discovery and never gates it.
 - **Two caps bound the numeric surface.** `evalf` stops at 1000 decimal places, and `pi`/`e` stop at
   the engine computation precision; requesting more is a refusal, never a silently clamped answer.

@@ -13,7 +13,9 @@ use lovelace_nat::Nat;
 
 pub mod assumptions;
 pub mod cancel;
+pub mod dependencies;
 pub mod groebner;
+pub mod interaction;
 pub mod parameter_domain;
 pub mod polynomials;
 pub mod proof_bridge;
@@ -4443,35 +4445,6 @@ impl Expr {
             }
             Expr::Rel(_, a, b) => 1 + a.node_count() + b.node_count(),
         }
-    }
-
-    /// Every free symbol name, sorted.
-    pub fn free_symbols(&self) -> Vec<String> {
-        let mut names: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
-        fn walk(e: &Expr, out: &mut std::collections::BTreeSet<String>) {
-            match e {
-                Expr::Sym(s) => {
-                    out.insert(s.clone());
-                }
-                Expr::Add(items) | Expr::Mul(items) => items.iter().for_each(|i| walk(i, out)),
-                Expr::Pow(a, b) | Expr::Div(a, b) | Expr::Rel(_, a, b) => {
-                    walk(a, out);
-                    walk(b, out);
-                }
-                // rootof's defining polynomial binds its own variable: no free symbols.
-                Expr::Fun(name, _) if name == "rootof" => {}
-                // A derivative binds the variables it differentiates by; its body is free.
-                Expr::Fun(name, _) if name == "derivative" => {
-                    if let Some((body, _)) = e.as_derivative() {
-                        walk(&body, out);
-                    }
-                }
-                Expr::Fun(_, args) => args.iter().for_each(|a| walk(a, out)),
-                Expr::Num(_) | Expr::Real(_) | Expr::Complex(_, _) => {}
-            }
-        }
-        walk(self, &mut names);
-        names.into_iter().collect()
     }
 
     /// True when no leaf denotes an approximation or a transcendental constant.

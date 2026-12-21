@@ -93,7 +93,7 @@ Tests that cover it (module names, `cargo test -p lovelace-lang`):
 `Engine::new()` exposes every registered builtin, so `fft` is callable in every engine,
 `lovelace-run` invocation and desktop session; there is no flag that removes a family and no
 enabled-family set. The `module: "DSP"` label only groups the 16 descriptors for discovery:
-`lovelace-run --functions` reports all 136 builtins, and `--function fft` prints
+`lovelace-run --functions` reports all 138 builtins, and `--function fft` prints
 `Module: DSP`.
 
 The family stays independently testable without the interpreter because the DSP kernels are ordinary

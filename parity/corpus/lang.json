@@ -916,6 +916,22 @@
    "script": "digits(1,-1,6,97)",
    "kind": "value",
    "text": "010309"
+  },
+  {
+   "id": "lang/115",
+   "doc": "docs/language/builtins.md",
+   "heading": "Introspection",
+   "script": "x=symbol(\"x\"); y=symbol(\"y\"); dependencies(x*y+x)",
+   "kind": "value",
+   "text": "Dependencies(symbols: [x, y], occurrences: [2, 1], polynomial: True) (Dependencies)"
+  },
+  {
+   "id": "lang/116",
+   "doc": "docs/language/builtins.md",
+   "heading": "Introspection",
+   "script": "x=symbol(\"x\"); y=symbol(\"y\"); u=symbol(\"u\"); v=symbol(\"v\"); interaction_rank([x==u,y==v],[x,y],[u,v])",
+   "kind": "value",
+   "text": "2 (Natural)"
   }
  ]
 }
