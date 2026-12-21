@@ -2,9 +2,11 @@
 //! values, never script text, mutable bindings, display strings or addresses.
 mod dag;
 mod execution;
+mod plan;
 use crate::{Expr, Rat, cancel, dependencies, diff_node, expand_inner_node, substitute_node};
 use dag::{Pool, Root};
 pub use execution::Graph;
+pub use plan::EvaluationPlan;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 const SLOTS: usize = 128;

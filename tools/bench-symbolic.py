@@ -17,6 +17,7 @@ version = "0.1.0"
 edition = "2024"
 [features]
 candidate = []
+plans = ["candidate"]
 [dependencies]
 lovelace-lang = {{ path = "{repo.as_posix()}/lovelace-lang" }}
 lovelace-symbolics = {{ path = "{repo.as_posix()}/lovelace-symbolics" }}
@@ -25,7 +26,8 @@ lto = "thin"
 codegen-units = 1
 """)
     (out / "src/main.rs").write_bytes((ROOT / "tools" / ("cache-bench.rs" if cache else "symbolic-bench.rs")).read_bytes())
-    subprocess.run(["cargo", "build", "--release", "--offline"] + (["--features", "candidate"] if candidate else []), cwd=out, check=True)
+    feature = "plans" if cache and (repo / "lovelace-symbolics/src/cache/plan.rs").exists() else "candidate"
+    subprocess.run(["cargo", "build", "--release", "--offline"] + (["--features", feature] if candidate else []), cwd=out, check=True)
     return out / "target/release" / ("symbolic-bench.exe" if sys.platform == "win32" else "symbolic-bench")
 
 
@@ -40,8 +42,8 @@ def compare(bins, cache=False):
                 if signatures.setdefault(name, result) != result:
                     raise ValueError(f"{name}: {signatures[name]} != {result}")
                 samples[k].setdefault(name, []).append(int(ns))
-    labels = ["main", "phase9" if cache else "phase6"] if len(bins) == 3 else ["main"]
-    print("case", *(s + "_ns" for s in labels), "phase10_ns" if cache else "phase7_ns", *("vs_" + s for s in labels))
+    labels = ["main", "phase10" if cache else "phase6"] if len(bins) == 3 else ["main"]
+    print("case", *(s + "_ns" for s in labels), "phase11_ns" if cache else "phase7_ns", *("vs_" + s for s in labels))
     if not signatures:
         raise ValueError("no samples")
     for name in signatures:

@@ -16,6 +16,11 @@ pub struct Graph {
 }
 
 impl Graph {
+    /// Compile an exact polynomial for repeated evaluation with changing bindings.
+    pub fn compile(&self) -> Option<super::EvaluationPlan> {
+        super::EvaluationPlan::build(&self.root)
+    }
+
     /// Convert at an API boundary that requires an owned expression.
     pub fn expression(&self) -> Expr {
         self.root.materialize()
@@ -96,6 +101,8 @@ impl Graph {
 #[derive(Default)]
 pub(super) struct Continuation {
     recent: Option<u64>,
+    plan: Option<Box<super::EvaluationPlan>>,
+    attempted: bool,
     answer: Option<(String, Option<Root>, Root)>,
 }
 
@@ -169,6 +176,7 @@ impl SymbolicCache {
             .and_then(Option::as_mut)
             .filter(|e| eligible && Arc::ptr_eq(&e.output, &graph.root));
         let mut promote = None;
+        let mut planned = None;
         if let Some(entry) = owner {
             let next = &mut entry.continuation;
             if let Some((name, replacement, answer)) = &next.answer {
@@ -182,6 +190,15 @@ impl SymbolicCache {
                     return answer.materialize();
                 }
             }
+            if let Some(Expr::Num(value)) = r {
+                if next.recent.is_some() && !next.attempted {
+                    next.plan = graph.compile().map(Box::new);
+                    next.attempted = !cancel::observed();
+                }
+                if let Some(plan) = &mut next.plan {
+                    planned = Some(plan.evaluate(&[(var, value)]));
+                }
+            }
             let mut hash = DefaultHasher::new();
             (var, r).hash(&mut hash);
             let tag = hash.finish();
@@ -190,7 +207,9 @@ impl SymbolicCache {
             }
         }
         let numeric = match r {
-            Some(Expr::Num(value)) => graph.numeric(&|name| (name == var).then_some(value)),
+            Some(Expr::Num(value)) => {
+                planned.unwrap_or_else(|| graph.numeric(&|name| (name == var).then_some(value)))
+            }
             _ => None,
         };
         let result = numeric.map(Expr::Num).unwrap_or_else(|| {
@@ -426,6 +445,16 @@ mod tests {
             c.expand(&e);
         }
         let g = c.expanded_graph(&e).unwrap();
+        let mut plan = g.compile().unwrap();
+        c.clear();
+        for i in -8..=8 {
+            for j in -8..=8 {
+                let a = Rat::from_i64(i).div(&Rat::from_i64(3)).unwrap();
+                let b = Rat::from_i64(j);
+                let args = [("extra", &a), ("y", &b), ("x", &a)];
+                assert_eq!(plan.evaluate(&args), g.evaluate(&args));
+            }
+        }
         let half = Rat::one().div(&Rat::from_i64(2)).unwrap();
         assert_eq!(g.evaluate(&[("x", &half), ("y", &half)]), Some(Rat::one()));
         assert_eq!(

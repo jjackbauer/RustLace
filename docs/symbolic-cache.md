@@ -81,6 +81,9 @@ duplicate bindings, unsupported nodes, power limits or cancellation.
 Numeric substitution uses this evaluator when all symbols are bound by
 one replacement. Partial substitutions keep symbolic terms.
 
+For recurring numeric inputs, [phase 11](incremental-evaluation.md) adds
+`Graph::compile()` and incremental execution for admitted polynomials.
+
 ### Phase 10 benchmark
 
 Use separate worktrees of main at `4bb7f31` and phase 9 at `fd67fe8`.

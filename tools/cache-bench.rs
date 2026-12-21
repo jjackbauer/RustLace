@@ -1,4 +1,4 @@
-//! Compare identical Engine calls across main, phase 9 and phase 10.
+//! Compare Engine calls and a separate direct API workload across three revisions.
 use lovelace_lang::{Engine, Value};
 use lovelace_symbolics::Expr;
 use std::{
@@ -55,6 +55,7 @@ fn main() {
         ("subs-shared", "subs(expand(g),x,y)"),
         ("changing-shared", "subs(expand(g),x,k)"),
         ("evaluate-expanded", "subs(expand(u),x,k)"),
+        ("evaluate-even", "subs(expand(u),x,k)"),
         ("evaluate-derivative", "subs(diff(u,x),x,k)"),
         ("second-derivative", "diff(diff(g,x),y)"),
         ("warm-diff", "diff(g,x)"),
@@ -75,13 +76,22 @@ fn main() {
         ("numeric", "17+25"),
     ] {
         let mut engine = setup();
-        if name.starts_with("evaluate-") {
+        if name == "evaluate-even" {
+            engine.eval("u=(x^2+1)^6").unwrap();
+        } else if name.starts_with("evaluate-") {
             engine.eval("u=(x+1)^8").unwrap();
         }
         if name == "large-independent" {
             engine.eval(r#"t=symbol("t");p=g+t^3"#).unwrap();
         }
         let mut run = |i: usize| {
+            if name == "evaluate-even" {
+                let magnitude = (i / 2 + 2) as i64;
+                engine.set_variable(
+                    "k",
+                    Value::Symbolic(Expr::num(if i % 2 == 0 { magnitude } else { -magnitude })),
+                );
+            }
             if name == "mixed-stream" {
                 // Each new derivative competes with the recurring derivative.
                 for j in 0..8 {
@@ -107,24 +117,67 @@ fn main() {
             }
             engine.eval(black_box(source)).unwrap()
         };
-        let mut hash = DefaultHasher::new();
-        for i in [0, 1, 2, 99, 0] {
-            signature(&run(i), &mut hash);
+        measure(name, &mut run);
+    }
+    direct(false);
+    direct(true);
+}
+
+// All versions start with the same expanded polynomial. Vary one input
+// or both. Keep the input range independent of the adaptive batch size.
+fn direct(dense: bool) {
+    use lovelace_symbolics::Rat;
+    let f = Expr::add(
+        Expr::sym("x"),
+        Expr::pow(Expr::add(Expr::sym("y"), Expr::num(1)), Expr::num(8)),
+    );
+    #[cfg(not(feature = "candidate"))]
+    let tree = lovelace_symbolics::expand(&f);
+    #[cfg(feature = "candidate")]
+    let graph = {
+        let mut cache = lovelace_symbolics::cache::SymbolicCache::default();
+        for _ in 0..3 {
+            cache.expand(&f);
         }
-        let mut n = 1;
-        let mut start_index = 100;
-        loop {
-            let start = Instant::now();
-            for i in start_index..start_index + n {
-                black_box(run(i));
-            }
-            let elapsed = start.elapsed().as_nanos();
-            if elapsed >= 15_000_000 {
-                println!("{name} {} {}", elapsed / n as u128, hash.finish());
-                break;
-            }
-            start_index += n;
-            n *= 2;
+        cache.expanded_graph(&f).unwrap()
+    };
+    #[cfg(feature = "plans")]
+    let mut plan = graph.compile().unwrap();
+    let mut run = |i: usize| {
+        let x = Rat::from_i64((i % 1000 + 2) as i64);
+        let y = Rat::from_i64(if dense { (i % 97 + 3) as i64 } else { 7 });
+        #[cfg(not(feature = "candidate"))]
+        let value = {
+            use lovelace_symbolics::substitute;
+            substitute(&substitute(&tree, "x", &Expr::Num(x)), "y", &Expr::Num(y))
+        };
+        #[cfg(all(feature = "candidate", not(feature = "plans")))]
+        let value = Expr::Num(graph.evaluate(&[("x", &x), ("y", &y)]).unwrap());
+        #[cfg(feature = "plans")]
+        let value = Expr::Num(plan.evaluate(&[("x", &x), ("y", &y)]).unwrap());
+        Value::Symbolic(value)
+    };
+    measure(if dense { "api-both" } else { "api-one" }, &mut run);
+}
+
+fn measure(name: &str, run: &mut impl FnMut(usize) -> Value) {
+    let mut hash = DefaultHasher::new();
+    for i in [0, 1, 2, 99, 0] {
+        signature(&run(i), &mut hash);
+    }
+    let mut n = 1;
+    let mut start_index = 100;
+    loop {
+        let start = Instant::now();
+        for i in start_index..start_index + n {
+            black_box(run(i));
         }
+        let elapsed = start.elapsed().as_nanos();
+        if elapsed >= 15_000_000 {
+            println!("{name} {} {}", elapsed / n as u128, hash.finish());
+            break;
+        }
+        start_index += n;
+        n *= 2;
     }
 }
