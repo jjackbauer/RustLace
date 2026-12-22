@@ -9,8 +9,8 @@
 
 use std::cmp::Ordering;
 
-/// Divisor length below which the recursion stops and long division runs.
-pub(crate) const BASE_CASE_LIMBS: usize = 64;
+/// Divisor length at or below which the recursion stops and long division runs.
+pub(crate) const BASE_CASE_LIMBS: usize = 128;
 
 /// Exact quotient and remainder, or None when the divisor is zero.
 pub(crate) fn div_rem_bz(num: &[u64], den: &[u64]) -> Option<(Vec<u64>, Vec<u64>)> {
@@ -24,7 +24,12 @@ pub(crate) fn div_rem_bz(num: &[u64], den: &[u64]) -> Option<(Vec<u64>, Vec<u64>
         Ordering::Equal => return Some((vec![1], Vec::new())),
         Ordering::Greater => {}
     }
-    let sigma = den[den.len() - 1].leading_zeros() as usize;
+    // Scale both operands by the same power of two. Round to a multiple
+    // of the block count so each recursive split has two equal halves.
+    // Undo the scaling only on the remainder. The quotient is unchanged.
+    let blocks = den.len().div_ceil(BASE_CASE_LIMBS).next_power_of_two();
+    let padding = den.len().next_multiple_of(blocks) - den.len();
+    let sigma = padding * 64 + den[den.len() - 1].leading_zeros() as usize;
     let b = trim_vec(shift_left_bits(den, sigma));
     let a = trim_vec(shift_left_bits(num, sigma));
     let n = b.len();
@@ -61,7 +66,7 @@ fn divide_and_conquer(a: &[u64], b: &[u64], n: usize) -> (Vec<u64>, Vec<u64>) {
 /// Algorithm 1: divides a 2n-limb number by an n-limb number.
 fn divide_2n_1n(a: &[u64], b: &[u64]) -> (Vec<u64>, Vec<u64>) {
     let n = b.len();
-    if n % 2 != 0 || n < BASE_CASE_LIMBS {
+    if n % 2 != 0 || n <= BASE_CASE_LIMBS {
         return knuth(a, b);
     }
     let half = n / 2;
@@ -240,8 +245,8 @@ fn shift_left_bits(value: &[u64], shift: usize) -> Vec<u64> {
     if shift == 0 {
         return value.to_vec();
     }
-    let mut out = vec![0u64; value.len() + 1];
     let word = shift / 64;
+    let mut out = vec![0u64; value.len() + word + 1];
     let bits = shift % 64;
     for (i, &limb) in value.iter().enumerate() {
         out[i + word] |= limb << bits;
@@ -320,6 +325,34 @@ mod tests {
             crate::Nat::from_limbs(r.clone()) < crate::Nat::from_limbs(den.to_vec()),
             "{label}: remainder not below the divisor"
         );
+    }
+
+    #[test]
+    fn Div_GivenPaddedSplits_PreservesQuotientAndRemainder() {
+        let mut rng = Rng(0xe271_2c96_f0b3_b15d);
+        for width in [127, 128, 129, 255, 256, 257, 519, 1025] {
+            for top in [1, 1 << 63, u64::MAX] {
+                let mut den = rng.limbs(width);
+                den[width - 1] = top;
+                let num = rng.limbs(2 * width + 1);
+                check(&num, &den, "padded blocks");
+            }
+        }
+    }
+
+    #[test]
+    fn Div_GivenWideOddDivisor_CrossesDispatchBoundary() {
+        let mut rng = Rng(0x89d9_1387_9b06_bfe1);
+        let width = crate::BZ_THRESHOLD + 1;
+        let d = crate::Nat::from_limbs(rng.limbs(width));
+        let r = d.sub(&crate::Nat::from_u64(1)).unwrap();
+        for len in [1, width / 4 - 1, width / 4 + 1] {
+            let q = crate::Nat::from_limbs(rng.limbs(len));
+            let n = q.mul(&d).add(&r);
+            let (actual_q, actual_r) = n.div_rem(&d).unwrap();
+            assert_eq!(actual_q, q);
+            assert_eq!(actual_r, r);
+        }
     }
 
     #[test]

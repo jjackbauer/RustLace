@@ -103,7 +103,7 @@ pub(crate) fn thread_budget() -> usize {
 }
 
 /// Divisor limb count from which divide-and-conquer division is attempted.
-const BZ_THRESHOLD: usize = 128;
+const BZ_THRESHOLD: usize = 10_240;
 
 /// Limb count from which the transform multiply is used. Overridable with
 /// `LOVELACE_NTT_THRESHOLD` so the crossover can be measured without rebuilding.
@@ -450,39 +450,58 @@ impl Nat {
 
     /// Addition.
     pub fn add(&self, other: &Nat) -> Nat {
-        let len = self.limbs().len().max(other.limbs().len());
-        let mut out = Vec::with_capacity(len + 1);
-        let mut carry: u64 = 0;
-        for i in 0..len {
-            let a = *self.limbs().get(i).unwrap_or(&0);
-            let b = *other.limbs().get(i).unwrap_or(&0);
-            let (sum, c1) = a.overflowing_add(b);
-            let (sum, c2) = sum.overflowing_add(carry);
-            out.push(sum);
-            carry = u64::from(c1) + u64::from(c2);
+        let (mut a, mut b) = (self.limbs(), other.limbs());
+        if a.len() < b.len() {
+            std::mem::swap(&mut a, &mut b);
         }
-        if carry != 0 {
-            out.push(carry);
+        let mut out = Vec::with_capacity(a.len() + 1);
+        out.extend_from_slice(a);
+        let (low, high) = out.split_at_mut(b.len());
+        let mut carry = false;
+        for (slot, &rhs) in low.iter_mut().zip(b) {
+            let (sum, c1) = slot.overflowing_add(rhs);
+            let (sum, c2) = sum.overflowing_add(u64::from(carry));
+            *slot = sum;
+            carry = c1 | c2;
+        }
+        for slot in high {
+            if !carry {
+                break;
+            }
+            (*slot, carry) = slot.overflowing_add(1);
+        }
+        if carry {
+            out.push(1);
         }
         Nat::from_limbs(out)
     }
 
     /// Subtraction; `None` when the result would be negative.
     pub fn sub(&self, other: &Nat) -> Option<Nat> {
-        if self.cmp(other) == Ordering::Less {
+        let (a, b) = (self.limbs(), other.limbs());
+        if a.len() < b.len() {
             return None;
         }
-        let mut out = Vec::with_capacity(self.limbs().len());
-        let mut borrow: u64 = 0;
-        for i in 0..self.limbs().len() {
-            let a = self.limbs()[i];
-            let b = *other.limbs().get(i).unwrap_or(&0);
-            let (diff, b1) = a.overflowing_sub(b);
-            let (diff, b2) = diff.overflowing_sub(borrow);
-            out.push(diff);
-            borrow = u64::from(b1) + u64::from(b2);
+        let mut out = a.to_vec();
+        let (low, high) = out.split_at_mut(b.len());
+        let mut borrow = false;
+        for (slot, &rhs) in low.iter_mut().zip(b) {
+            let (diff, b1) = slot.overflowing_sub(rhs);
+            let (diff, b2) = diff.overflowing_sub(u64::from(borrow));
+            *slot = diff;
+            borrow = b1 | b2;
         }
-        Some(Nat::from_limbs(out))
+        for slot in high {
+            if !borrow {
+                break;
+            }
+            (*slot, borrow) = slot.overflowing_sub(1);
+        }
+        if borrow {
+            None
+        } else {
+            Some(Nat::from_limbs(out))
+        }
     }
 
     /// Multiplication: schoolbook below the Karatsuba threshold, split above it.
@@ -544,18 +563,19 @@ impl Nat {
     }
 
     fn mul_schoolbook(&self, other: &Nat) -> Nat {
-        let mut out = vec![0u64; self.limbs().len() + other.limbs().len()];
+        let right = other.limbs();
+        let mut out = vec![0u64; self.limbs().len() + right.len()];
         for (i, &a) in self.limbs().iter().enumerate() {
             if a == 0 {
                 continue;
             }
             let mut carry: u128 = 0;
-            for (j, &b) in other.limbs().iter().enumerate() {
+            for (j, &b) in right.iter().enumerate() {
                 let t = (a as u128) * (b as u128) + (out[i + j] as u128) + carry;
                 out[i + j] = t as u64;
                 carry = t >> 64;
             }
-            let mut k = i + other.limbs().len();
+            let mut k = i + right.len();
             while carry != 0 {
                 let t = out[k] as u128 + carry;
                 out[k] = t as u64;
@@ -568,11 +588,13 @@ impl Nat {
 
     /// Division returning quotient and remainder; `None` on a zero divisor.
     ///
-    /// Above the divide-and-conquer threshold the Burnikel-Ziegler path is tried first and its
+    /// For wide divisors and sufficiently long quotients, try Burnikel-Ziegler. Its
     /// answer is *verified* (`q*d + r == n` and `r < d`) before it is published; anything else
     /// falls back to long division, so the result is exact whatever the fast path does.
     pub fn div_rem(&self, divisor: &Nat) -> Option<(Nat, Nat)> {
-        if divisor.limbs().len() >= BZ_THRESHOLD {
+        // Short quotients need only a few long-division steps.
+        let width = divisor.limbs().len();
+        if width >= BZ_THRESHOLD && self.limbs().len().saturating_sub(width) >= width / 4 {
             if let Some((q, r)) = bz::div_rem_bz(self.limbs(), divisor.limbs()) {
                 let quotient = Nat::from_limbs(q);
                 let remainder = Nat::from_limbs(r);
@@ -607,15 +629,16 @@ impl Nat {
         let mut u = shift_left(self, shift);
         u.limbs_mut().resize(self.limbs().len() + 1, 0);
         let b: u128 = 1u128 << 64;
+        let u = u.limbs_mut();
         let v_top = v.limbs()[n - 1] as u128;
         let v_next = v.limbs()[n - 2] as u128;
         let v_slice = &v.limbs()[..n];
         let mut q = vec![0u64; m + 1];
         for j in (0..=m).rev() {
-            let numerator = ((u.limbs()[j + n] as u128) << 64) | u.limbs()[j + n - 1] as u128;
+            let numerator = ((u[j + n] as u128) << 64) | u[j + n - 1] as u128;
             let mut qhat = numerator / v_top;
             let mut rhat = numerator % v_top;
-            let u_next = u.limbs()[j + n - 2] as u128;
+            let u_next = u[j + n - 2] as u128;
             while qhat >= b || qhat * v_next > (rhat << 64) | u_next {
                 qhat -= 1;
                 rhat += v_top;
@@ -624,22 +647,20 @@ impl Nat {
                 }
             }
             // Multiply and subtract over slice pairs: no indexing, no i128, borrow as a flag.
-            let (window, rest) = u.limbs_mut().split_at_mut(j + n);
+            let (window, rest) = u.split_at_mut(j + n);
             let low = &mut window[j..];
-            let mut carry: u128 = 0;
-            let mut borrow: u64 = 0;
-            for (slot, &divisor_limb) in low.iter_mut().zip(v_slice.iter()) {
-                let product = qhat * (divisor_limb as u128) + carry;
-                carry = product >> 64;
-                let (diff, b1) = slot.overflowing_sub(product as u64);
-                let (diff, b2) = diff.overflowing_sub(borrow);
+            // Fold the subtraction borrow into the product carry. For
+            // base B, carry <= qhat, so the product never exceeds qhat * B.
+            let mut carry = 0u128;
+            for (slot, &limb) in low.iter_mut().zip(v_slice) {
+                let product = qhat * u128::from(limb) + carry;
+                let (diff, borrow) = slot.overflowing_sub(product as u64);
                 *slot = diff;
-                borrow = u64::from(b1) + u64::from(b2);
+                carry = (product >> 64) + u128::from(borrow);
             }
-            let (diff, b1) = rest[0].overflowing_sub(carry as u64);
-            let (diff, b2) = diff.overflowing_sub(borrow);
+            let (diff, borrow) = rest[0].overflowing_sub(carry as u64);
             rest[0] = diff;
-            if b1 | b2 {
+            if borrow {
                 // The estimate was one too large: add the divisor back.
                 qhat -= 1;
                 let mut carry: u128 = 0;
@@ -653,7 +674,7 @@ impl Nat {
             q[j] = qhat as u64;
         }
         let quotient = Nat::from_limbs(q);
-        let remainder = shift_right(&Nat::from_limbs(u.limbs()[..n].to_vec()), shift);
+        let remainder = shift_right(&Nat::from_limbs(u[..n].to_vec()), shift);
         Some((quotient, remainder))
     }
 
@@ -758,10 +779,11 @@ impl Nat {
 
     /// Divides by a single nonzero limb, returning quotient and remainder.
     fn div_small(&self, divisor: u64) -> (Nat, u64) {
-        let mut out = vec![0u64; self.limbs().len()];
+        let limbs = self.limbs();
+        let mut out = vec![0u64; limbs.len()];
         let mut remainder: u128 = 0;
-        for i in (0..self.limbs().len()).rev() {
-            let current = (remainder << 64) | self.limbs()[i] as u128;
+        for i in (0..limbs.len()).rev() {
+            let current = (remainder << 64) | limbs[i] as u128;
             out[i] = (current / divisor as u128) as u64;
             remainder = current % divisor as u128;
         }
@@ -974,10 +996,11 @@ fn shift_right(value: &Nat, shift: u32) -> Nat {
         // non-canonical Nat compares unequal to the same value built any other way.
         return value.clone().normalized();
     }
-    let mut out = vec![0u64; value.limbs().len()];
+    let limbs = value.limbs();
+    let mut out = vec![0u64; limbs.len()];
     let mut carry: u64 = 0;
-    for i in (0..value.limbs().len()).rev() {
-        let limb = value.limbs()[i];
+    for i in (0..limbs.len()).rev() {
+        let limb = limbs[i];
         out[i] = (limb >> shift) | carry;
         carry = limb << (64 - shift);
     }
@@ -992,15 +1015,10 @@ impl PartialOrd for Nat {
 
 impl Ord for Nat {
     fn cmp(&self, other: &Self) -> Ordering {
-        if self.limbs().len() != other.limbs().len() {
-            return self.limbs().len().cmp(&other.limbs().len());
-        }
-        for i in (0..self.limbs().len()).rev() {
-            if self.limbs()[i] != other.limbs()[i] {
-                return self.limbs()[i].cmp(&other.limbs()[i]);
-            }
-        }
-        Ordering::Equal
+        let (a, b) = (self.limbs(), other.limbs());
+        a.len()
+            .cmp(&b.len())
+            .then_with(|| a.iter().rev().cmp(b.iter().rev()))
     }
 }
 
@@ -1198,6 +1216,25 @@ impl RemAssign<&Nat> for Nat {
 #[allow(non_snake_case)]
 mod tests {
     use super::Nat;
+
+    #[test]
+    fn AddSub_GivenLongCarryChains_PropagateAcrossUnequalWidths() {
+        let one = Nat::from_u64(1);
+        let zero = Nat::zero();
+        let max = Nat::from_limbs(vec![u64::MAX; 257]);
+        let power = one.shift_limbs(257);
+        assert_eq!(max.add(&one), power);
+        assert_eq!(one.add(&max), power);
+        assert_eq!(power.sub(&one), Some(max.clone()));
+        assert_eq!(max.sub(&max), Some(zero.clone()));
+        assert_eq!(max.add(&zero), max);
+        assert_eq!(zero.sub(&one), None);
+        assert_eq!(one.sub(&Nat::from_u64(2)), None);
+        assert_eq!(
+            Nat::from_limbs(vec![0, 1]).sub(&Nat::from_limbs(vec![1, 1])),
+            None
+        );
+    }
 
     #[test]
     fn Mul_GivenRandomSizes_CrossesTheTransformAndKaratsubaPaths() {

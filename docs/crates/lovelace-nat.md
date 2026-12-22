@@ -54,8 +54,9 @@ accessors) and reports `DigitStoreError` for a rejected position.
 
 Arithmetic is exact by construction: values are base-2^64 limb arrays, there is no rounding, no
 binary floating point and no precision knob that changes a stored value. Decimal text is a boundary
-conversion, and the NTT and Burnikel–Ziegler paths are exact algorithms: above the divide-and-conquer
-threshold a Burnikel–Ziegler answer is verified (`q*d + r == n` and `r < d`) before it is published,
+conversion. [Division dispatch](../limb-dispatch.md) uses Burnikel–Ziegler for divisors of at least
+10,240 limbs when the dividend has at least floor(divisor width / 4) additional limbs.
+The algorithm scales both inputs together to split odd widths. Each candidate is verified (`q*d + r == n` and `r < d`) before it is published,
 falling back to long division, so the result is exact whatever the fast path does. `Nat::precision`
 and `Nat::display_digits` reproduce the reference's global configuration values (with `-1` meaning
 unset or no limit); on this side they are stored configuration, not an arithmetic or rendering cap,
