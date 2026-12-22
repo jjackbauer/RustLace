@@ -5,6 +5,8 @@ Use `digits(1, -1, 6, 97)` for the exact text `010309`. Passing both integers av
 precision-limited intermediate. The sign is ignored. A positive position counts left from
 the units place and a negative position counts right. A window always proceeds to the right.
 
+[Phase 35 measurements](cyclic-division.md) cover cyclic remainder recovery for wide prepared divisors.
+
 ## Which path to use
 
 | Request | Implementation | Cost to consider |

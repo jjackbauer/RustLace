@@ -163,7 +163,52 @@ fn mul_digits(a: &[u32], b: &[u32]) -> Vec<u64> {
         return Vec::new();
     }
     let convolution_len = a.len() + b.len() - 1;
-    let transform_len = convolution_len.next_power_of_two();
+    convolve(a, b, convolution_len.next_power_of_two(), convolution_len)
+}
+
+/// Product modulo B^k - 1, B = 2^64. Keep one spare divisor limb
+/// so a prepared division residual below 3d is represented uniquely.
+/// Decline unless this actually shortens the ordinary transform.
+pub(crate) fn cyclic_product(q: &[u64], d: &[u64]) -> Option<(Vec<u64>, usize)> {
+    if q.is_empty() || d.is_empty() || !fits_transform(q.len(), d.len(), MAX_TRANSFORM_LOG2) {
+        return None;
+    }
+    let k = q.len().max(d.len() + 1).next_power_of_two();
+    let points = 2 * k;
+    // Each coefficient has at most min(len(a), len(b)) digit products:
+    // fixing either input index determines the other modulo points.
+    // fits_transform checked that bound against the three-prime CRT range.
+    let digit_count = |x: &[u64]| 2 * x.len() - usize::from(x[x.len() - 1] <= DIGIT_MASK);
+    if digit_count(q) + digit_count(d) - 1 <= points {
+        return None;
+    }
+    let packed = convolve(&to_digits(q), &to_digits(d), points, points);
+    Some((fold_limbs(&packed, k), k))
+}
+
+/// End-around carry, including a possible second wrap. The all-ones
+/// vector is another encoding of zero modulo B^k - 1.
+pub(crate) fn fold_limbs(value: &[u64], k: usize) -> Vec<u64> {
+    let mut sum = Vec::with_capacity(k + 1);
+    for chunk in value.chunks(k) {
+        add_shifted(&mut sum, chunk, 0);
+        while sum.len() > k {
+            let carry = sum.pop().expect("one carry limb");
+            add_shifted(&mut sum, &[carry], 0);
+        }
+    }
+    if sum.len() == k && sum.iter().all(|&x| x == u64::MAX) {
+        sum.clear();
+    }
+    while sum.last() == Some(&0) {
+        sum.pop();
+    }
+    sum
+}
+
+// A short transform aliases terms separated by transform_len positions.
+// Only the cyclic caller requests that wrap.
+fn convolve(a: &[u32], b: &[u32], transform_len: usize, convolution_len: usize) -> Vec<u64> {
     // The three moduli are independent, so their transforms run concurrently when the
     // transform is large enough to pay for the threads.
     let parallel = transform_len >= PARALLEL_NTT_LENGTH && crate::thread_budget() > 1;
@@ -411,6 +456,48 @@ fn sub_mod(x: u64, y: u64, prime: u64) -> u64 {
 mod tests {
     use super::*;
     use crate::Nat;
+
+    #[test]
+    fn cyclic_carry_and_zero_are_canonical() {
+        let max = u64::MAX;
+        assert!(fold_limbs(&[max, max], 2).is_empty());
+        assert_eq!(fold_limbs(&[max, max, 1], 2), vec![1]);
+        assert_eq!(fold_limbs(&[max - 1, max, 3], 2), vec![2]);
+        assert_eq!(fold_limbs(&[max, max, max, max, 4], 2), vec![4]);
+        assert_eq!(fold_limbs(&[0, 0, 0, 1], 2), vec![0, 1]);
+    }
+
+    #[test]
+    fn cyclic_product_matches_independent_full_product_reduction() {
+        let mut seed = 0xd63c_a112_0c53_4455u64;
+        let mut next = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        for k in [4, 8, 16, 32, 64, 128, 256] {
+            let modulus = Nat::from_limbs(vec![u64::MAX; k]);
+            for (a, b) in [(k, k - 1), (k - 1, k - 1), (k / 2 + 1, k / 2 + 1), (k, 2)] {
+                for fill in [true, false] {
+                    let mut make = |n| {
+                        (0..n)
+                            .map(|_| if fill { u64::MAX } else { next() })
+                            .collect::<Vec<_>>()
+                    };
+                    let x = make(a);
+                    let y = make(b);
+                    let (got, width) = cyclic_product(&x, &y).expect("shorter transform");
+                    assert_eq!(width, k);
+                    let full = Nat::from_limbs(schoolbook(&x, &y));
+                    assert_eq!(got, full.div_rem_knuth(&modulus).unwrap().1.to_limbs());
+                }
+            }
+            assert!(cyclic_product(&vec![1; k], &vec![1; k]).is_none());
+        }
+        assert!(cyclic_product(&[], &[1]).is_none());
+        assert!(cyclic_product(&[1], &vec![1; MAX_NTT_LIMBS + 1]).is_none());
+    }
 
     /// A reference schoolbook multiplication, written independently of the transform code.
     ///

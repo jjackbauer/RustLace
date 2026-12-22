@@ -1,5 +1,5 @@
 //! Exact division for repeated divisors and partial outputs.
-use crate::Nat;
+use crate::{Nat, ntt};
 use std::ops::Range;
 
 /// A fixed positive divisor and a reciprocal reusable up to a limb budget.
@@ -58,9 +58,11 @@ impl PreparedDivisor {
                         .unwrap_or_default()
                         .to_vec(),
                 );
-                let mut r = value
-                    .sub(&product(&q, &self.divisor))
-                    .expect("lower reciprocal");
+                let mut r = cyclic_residual(value, &q, &self.divisor).unwrap_or_else(|| {
+                    value
+                        .sub(&product(&q, &self.divisor))
+                        .expect("lower reciprocal")
+                });
                 for _ in 0..2 {
                     if r < self.divisor {
                         break;
@@ -73,6 +75,26 @@ impl PreparedDivisor {
             }
         }
         value.div_rem(&self.divisor).expect("positive divisor")
+    }
+}
+
+// Phase 34: for this lower estimate, 0 <= value - q*d < 3d.
+// The cyclic modulus exceeds that bound, so the modular difference
+// is already the full residual before the two existing corrections.
+fn cyclic_residual(value: &Nat, q: &Nat, d: &Nat) -> Option<Nat> {
+    if q.limb_count().min(d.limb_count()) < crate::ntt_threshold()
+        || q.limb_count().max(d.limb_count()) <= 256
+    {
+        return None;
+    }
+    let (product, k) = ntt::cyclic_product(q.limbs(), d.limbs())?;
+    let p = Nat::from_limbs(product);
+    let n = Nat::from_limbs(ntt::fold_limbs(value.limbs(), k));
+    if n >= p {
+        n.sub(&p)
+    } else {
+        let modulus = Nat::from_limbs(vec![u64::MAX; k]);
+        modulus.sub(&p.sub(&n)?)
     }
 }
 
@@ -323,6 +345,56 @@ impl QuotientDigitPlan {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cyclic_prepared_division_needs_both_corrections() {
+        // T = B^1024, d = 2T + floor(T/3). For this exact multiple
+        // the two floor errors together drop the estimate by two.
+        let mut limbs = vec![u64::MAX / 3; 1024];
+        limbs.push(2);
+        let d = Nat::from_limbs(limbs);
+        let plan = PreparedDivisor::new(&d, 2050).unwrap();
+        let q = plan
+            .reciprocal
+            .as_ref()
+            .unwrap()
+            .sub(&Nat::from_u64(2))
+            .unwrap();
+        let n = q.mul(&d);
+        let high =
+            Nat::from_limbs(n.limbs()[1024..].to_vec()).mul(plan.reciprocal.as_ref().unwrap());
+        let estimate = Nat::from_limbs(high.limbs()[1026..].to_vec());
+        assert_eq!(estimate.add_small(2), q);
+        if crate::ntt_threshold() <= 1025 {
+            assert_eq!(cyclic_residual(&n, &estimate, &d), Some(d.add(&d)));
+        }
+        assert_eq!(plan.div_rem(&n), (q.clone(), Nat::zero()));
+        for value in [
+            n.add_small(1),
+            n.sub(&Nat::from_u64(1)).unwrap(),
+            Nat::from_limbs(vec![u64::MAX; 2050]),
+            Nat::from_limbs(vec![1; 2051]),
+        ] {
+            assert_eq!(plan.div_rem(&value), value.div_rem_knuth(&d).unwrap());
+        }
+    }
+
+    #[test]
+    fn cyclic_residual_wraps_negative_residue_difference() {
+        // Place q*d just below 2M and n just above it. Both factors
+        // must have enough digits for the linear transform to exceed 2k.
+        let modulus = Nat::from_limbs(vec![u64::MAX; 2048]);
+        let twice = modulus.add(&modulus);
+        let d = Nat::from_limbs(vec![1; 1025]);
+        let (q, r) = twice.div_rem_knuth(&d).unwrap();
+        assert!(!r.is_zero());
+        if crate::ntt_threshold() <= 1025 {
+            assert_eq!(
+                cyclic_residual(&twice.add_small(1), &q, &d),
+                Some(r.add_small(1))
+            );
+        }
+    }
 
     #[test]
     fn prepared_matches_long_division_across_sizes_and_boundaries() {
