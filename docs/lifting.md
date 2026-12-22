@@ -88,3 +88,5 @@ build_driver . ./target/lifting
 ./target/lifting > target/lifting.csv
 ./target/lifting quartic > target/lifting-quartic.csv
 ```
+
+[Phase 29 — Adaptive representation selection](selection.md) compares finite streams against both execution paths.
