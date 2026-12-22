@@ -89,3 +89,5 @@ python tools/selection_summary.py target/selection.csv
 ```
 
 The recorded run passed all 5,632 non-desktop workspace tests and 236 corpus cases. Lean checked 20 new theorems. Formatting, Clippy with warnings denied for lovelace-symbolics, architecture checks and agent contract checks passed.
+
+[Phase 30 mathematics](online-selection.md) studies unknown stopping times, sample retention and bounds on the cost of conversion.
