@@ -170,3 +170,5 @@ done
 ```
 
 No execution policy follows automatically from these results. The key open empirical question is how often the common-work floor, retention charge and bounded reversal assumptions hold for real numerator and denominator widths.
+
+[Reversible representation selection](reversible-selection.md) removes the one-way restriction and derives an exact quadratic migration graph.
