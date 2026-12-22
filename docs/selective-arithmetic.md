@@ -19,6 +19,7 @@ the units place and a negative position counts right. A window always proceeds t
 [Phase 45](truncated-transforms.md) evaluates a frequency prefix and reconstructs from a known coefficient suffix.
 [Phase 46](selective-window.md) derives interval sample requirements and certifies high-product carries.
 [Phase 47](block-fusion.md) aligns multiple reciprocal products on one transform grid.
+[Phase 48](reciprocal-lift.md) constructs exact reciprocals from rounded prefixes and certifies the last correction.
 
 ## Which path to use
 
