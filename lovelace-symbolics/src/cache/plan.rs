@@ -14,7 +14,7 @@ use std::{
 enum Op {
     Literal,
     Input,
-    Fold(bool, Vec<usize>),
+    Fold(bool, Option<usize>, Vec<usize>),
     Product(usize, Vec<usize>),
     Power(usize, i64),
 }
@@ -25,7 +25,7 @@ impl Op {
         match self {
             Self::Input | Self::Literal => 0,
             Self::Power(..) => 2,
-            Self::Fold(_, args) | Self::Product(_, args) => 1 + args.len(),
+            Self::Fold(_, _, args) | Self::Product(_, args) => 1 + args.len(),
         }
     }
 }
@@ -81,6 +81,8 @@ pub struct EvaluationPlan {
     previous: Vec<Option<Rat>>,
     touched: Vec<usize>,
     products: product::Products,
+    // One buffer per patchable sum. Each entry is a source slot per changed edge.
+    sums: Vec<Vec<usize>>,
     patched: usize,
     evaluated: usize,
     limbs: usize,
@@ -95,9 +97,11 @@ impl EvaluationPlan {
         let mut plan = Self::default();
         plan.emit(root, &mut HashMap::new())?;
         plan.queue.reserve(plan.slots.len());
-        if plan.slots.iter().any(|s| {
-            matches!(&s.op, Op::Fold(true, a) if a.len() >= 4) || matches!(s.op, Op::Product(..))
-        }) {
+        if plan
+            .slots
+            .iter()
+            .any(|s| matches!(&s.op, Op::Fold(_, Some(_), _)) || matches!(s.op, Op::Product(..)))
+        {
             plan.previous.resize_with(plan.slots.len(), || None);
             plan.touched.reserve(plan.slots.len());
         }
@@ -134,7 +138,11 @@ impl EvaluationPlan {
                 if !sum && args.len() >= 5 {
                     Op::Product(self.products.allocate(args.len()), args)
                 } else {
-                    Op::Fold(sum, args)
+                    let buffer = (sum && args.len() >= 4).then(|| {
+                        self.sums.push(Vec::new());
+                        self.sums.len() - 1
+                    });
+                    Op::Fold(sum, buffer, args)
                 }
             }
             Node::Pow(base, exp) => {
@@ -150,7 +158,7 @@ impl EvaluationPlan {
         };
         let id = self.slots.len();
         let deps = match &op {
-            Op::Fold(_, args) | Op::Product(_, args) => args.as_slice(),
+            Op::Fold(_, _, args) | Op::Product(_, args) => args.as_slice(),
             Op::Power(i, _) => std::slice::from_ref(i),
             _ => &[],
         };
@@ -235,6 +243,9 @@ impl EvaluationPlan {
         }
         if result.is_none() || self.limbs + self.products.limbs > 8192 {
             self.products.clear();
+            for edges in &mut self.sums {
+                edges.clear();
+            }
             self.ready = false;
             self.policy = Policy::default();
             self.queue.clear();
@@ -258,6 +269,9 @@ impl EvaluationPlan {
                 if args.len() <= 64 {
                     self.products.mark(*id, pos);
                 }
+            }
+            if let Op::Fold(_, Some(id), _) = consumer.op {
+                self.sums[id].push(i);
             }
             if !consumer.pending {
                 consumer.pending = true;
@@ -288,27 +302,19 @@ impl EvaluationPlan {
                 self.products
                     .evaluate(*id, args, &self.slots, &self.previous, get(i), FULL)?
             }
-            Op::Fold(true, args)
-                if !FULL
-                    && args.len() >= 4
-                    && 2 * args.iter().filter(|&&j| self.previous[j].is_some()).count()
-                        < args.len() - 1 =>
-            {
-                // Every operand writes at most once in topological order.
-                // Repeated references contribute once per occurrence.
+            Op::Fold(_, Some(id), args) if !FULL && 2 * self.sums[*id].len() < args.len() - 1 => {
+                // One notification per occurrence, including repeated references.
                 let mut acc = get(i).clone();
-                for &j in args {
-                    if let Some(old) = &self.previous[j] {
-                        if cancel::check() {
-                            return None;
-                        }
-                        acc = acc.sub(old).add(get(j));
+                for &j in &self.sums[*id] {
+                    if cancel::check() {
+                        return None;
                     }
+                    acc = acc.sub(self.previous[j].as_ref()?).add(get(j));
                 }
                 self.patched += 1;
                 acc
             }
-            Op::Fold(sum, args) => {
+            Op::Fold(sum, _, args) => {
                 let mut terms = args.iter().map(|&j| get(j));
                 let mut acc = terms
                     .next()
@@ -323,6 +329,9 @@ impl EvaluationPlan {
                 acc
             }
         };
+        if let Op::Fold(_, Some(id), _) = self.slots[i].op {
+            self.sums[id].clear();
+        }
         self.evaluated += 1;
         if FULL || self.slots[i].value != value {
             self.store(i, value, !FULL);
