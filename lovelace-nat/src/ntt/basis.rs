@@ -78,16 +78,40 @@ fn pack(len: usize, w: usize, coefficient: impl Fn(usize) -> u128) -> Vec<u64> {
     out
 }
 
+// On a grid that would otherwise take three 32-bit transforms, use
+// the widest safe digits to shorten the bit-reversed spectrum. The
+// three-quarter limit is a cost heuristic, not a correctness bound.
+fn short_grid(a: usize, b: usize) -> Option<(usize, usize, bool)> {
+    let n = (a.div_ceil(32) + b.div_ceil(32) - 1).next_power_of_two();
+    if n < 32768 {
+        return None;
+    }
+    let w = (32..=44).rev().find(|&w| {
+        let terms = a.min(b).div_ceil(w) as u128;
+        terms * ((1u128 << w) - 1).pow(2) < CRT_RANGE
+    })?;
+    let k = a.div_ceil(w) + b.div_ceil(w) - 1;
+    (k * 4 <= 3 * n).then_some((n, w, true))
+}
+
 pub(super) fn product(a: &[u64], b: &[u64]) -> Option<Vec<u64>> {
     let bits = |v: &[u64]| 64 * v.len() - v.last().unwrap().leading_zeros() as usize;
     if a.last() == Some(&0) || b.last() == Some(&0) {
         return None;
     }
-    let (n, w, third) = choose(bits(a), bits(b))?;
+    let (x_bits, y_bits) = (bits(a), bits(b));
+    let standard = choose(x_bits, y_bits);
+    let (n, w, third) = standard.or_else(|| short_grid(x_bits, y_bits))?;
     let (a, b) = (split(a, w), split(b, w));
     let len = a.len() + b.len() - 1;
     debug_assert!(len <= n);
-    let run = |p| convolve_mod(&a, &b, n, p, None);
+    let run = |p| {
+        if standard.is_none() {
+            super::truncated::product(&a, &b, n, p)
+        } else {
+            convolve_mod(&a, &b, n, p, None)
+        }
+    };
     let (x, y, z) = if n >= PARALLEL_NTT_LENGTH && crate::thread_budget() > 1 {
         std::thread::scope(|s| {
             let x = s.spawn(|| run(P1));

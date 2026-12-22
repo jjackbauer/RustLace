@@ -16,6 +16,7 @@ the units place and a negative position counts right. A window always proceeds t
 [Phase 42](reciprocal.md) proves when precomputed multipliers give exact remainders without correction.
 [Phase 43](transform-basis.md) selects the digit width and prime count for ordinary products.
 [Phase 44](pruned-transforms.md) prunes zero inputs and unused inverse outputs in exact transforms.
+[Phase 45](truncated-transforms.md) evaluates a frequency prefix and reconstructs from a known coefficient suffix.
 
 ## Which path to use
 
