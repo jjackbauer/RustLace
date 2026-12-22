@@ -96,6 +96,9 @@ The partition makes the accounting explicit. The Rust estimate of one extra unit
 
 The next target was multiplication. Repair by division introduces a question that subtraction avoids. What survives when the old factor is zero?
 
+> **[Figure 1](#15-speedup-by-optimization-phase) · Controlled rerun**
+> The sparse sum improved, but the two 64-factor products still took 0.9% longer on Steady and 2.4% longer on Drift than in Phase 11. The first step up in the graph comes one phase later, when the evaluator can repair a product directly.
+
 ---
 
 ## 5. A zero changes the information problem
@@ -123,6 +126,9 @@ The engineer next asked for a stronger proof. This step left the Rust code uncha
 | z < k | Distinguish the full vector. A spare write can expose a factor. |
 
 For example, (0, 2, 6) and (0, 3, 4) agree under every single write. Set the first and second entries to 1 and the results become 6 and 4. When registers supply true old values, the interface changes. A zero count and R suffice for arbitrary valid updates. That sufficiency still leaves a choice about when to maintain R.
+
+> **[Figure 1](#15-speedup-by-optimization-phase) · Controlled rerun**
+> From Phase 12 to 13, median time fell by 72% on Steady and 81% on Drift. Both streams changed one factor per call and neither supplied a zero. The gain shows the value of product repair on nonzero inputs. The zero cases matter for correctness even though these timings never exercise them.
 
 ---
 
@@ -176,6 +182,9 @@ Main performs successive substitutions on a tree. Phases 13 and 14 use compiled 
 
 The request for Phase 15 asked for a proof of when adaptive grouping and cofactor caching pay, followed by implementation and comparisons with main and Phase 14. Rotation suggested two distinct explanations for a miss. The active positions might have moved permanently, or a previously useful pattern might return. Those cases justify different investments in stored state.
 
+> **[Figure 1](#15-speedup-by-optimization-phase) · Controlled rerun**
+> From Phase 13 to 14, Steady saved 0.83 µs per call and Drift saved 1.07 µs. Drift moves the write every time, so a repeated position cannot explain both gains. The timing alone cannot tell us how much credit to give the cofactor cache.
+
 ---
 
 ## 8. Phase 15. Which past work is still valid?
@@ -225,6 +234,9 @@ Let N = U + F + R. Suppose each opportunity costs at most G in routing, each non
 > D R > G N + P (30 + floor((U + F) / 16)).
 
 On drift, R is zero. The inequality cannot certify a gain. The theorem limits exposure to one cost. Whether the new selector beats Phase 15 is a separate empirical question.
+
+> **[Figure 1](#15-speedup-by-optimization-phase) · Controlled rerun**
+> Across Phases 14 to 16, median time fell 4.0% on Steady and 1.4% on Drift. The last step alone saved 304 ns on Steady but cost 24 ns on Drift. A cumulative gain can hide a small reversal when the changing position moves.
 
 ---
 
@@ -318,6 +330,9 @@ Drift needed 1,024 decisions. The 32-fold reduction in widths bought a 1.8% timi
 
 The steady result made sense under the maintenance model. Drift posed a different question. What did every call still do before the product evaluator learned that only one input had changed?
 
+> **[Figure 1](#15-speedup-by-optimization-phase) · Controlled rerun**
+> Unlike Table 5, the rerun favors Phase 18 over 17 on both streams. Phase 17 took 8.0% longer on Steady and 9.2% longer on Drift than Phase 16. Phase 18 recovered most of that loss, leaving both within 1.1% of Phase 16. The choice of baseline changes the interpretation from progress to recovery.
+
 ---
 
 ## 13. Phase 19. Finding the quadratic cost
@@ -376,6 +391,9 @@ Table 6. [Paired medians](https://github.com/jjackbauer/RustLace/blob/7326ce5d2a
 Within Phase 19, supplying one index instead of a full ordered vector roughly halved latency at 64 inputs. Against Phase 18’s named path the same sparse workload gained 17.14× and 15.53×. Including compilation of a plan from an existing graph and its initial binding, a [separate experiment](https://github.com/jjackbauer/RustLace/blob/7326ce5d2af0676f989cead835136f8f49e96e91/tools/binding-stream.rs) measured 2.04× over four calls and 4.93× over 32. A single call at ten inputs was slower.
 
 Across the original 60 cases, median ratios were 1.147 and 1.019. The short API case took 19% and 9% longer. Expanded differentiation took 11% and 12% longer. Each input path matched fresh evaluation on 37,925 calls. The results support a binding bottleneck on wide streams. They leave its exact share of total time and the causes of individual regressions open.
+
+> **[Figure 1](#15-speedup-by-optimization-phase) · Controlled rerun**
+> Phase 19 saved almost the same time per named call on Steady (11.56 µs) and Drift (11.73 µs). Drift still took about twice as long afterward, which explains its smaller speedup. The similar savings fit the hypothesis of a shared input cost. They do not isolate the time spent binding names.
 
 ---
 
