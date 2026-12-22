@@ -1,5 +1,7 @@
 //! A register per unique node. Edges point to later instructions, so taking
 //! the least pending index settles every changed parent before its consumers.
+mod selection;
+pub use selection::{AdaptiveGrid, GridMode};
 mod bindings;
 mod lifting;
 pub use lifting::LiftedGrid;

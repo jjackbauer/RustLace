@@ -6,7 +6,7 @@ mod plan;
 use crate::{Expr, Rat, cancel, dependencies, diff_node, expand_inner_node, substitute_node};
 use dag::{Pool, Root};
 pub use execution::Graph;
-pub use plan::{EvaluationPlan, LiftedGrid};
+pub use plan::{AdaptiveGrid, EvaluationPlan, GridMode, LiftedGrid};
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 const SLOTS: usize = 128;

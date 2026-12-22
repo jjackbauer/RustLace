@@ -29,6 +29,11 @@ impl EvaluationPlan {
         if axes.len() != self.inputs.len() || cancel::check() {
             return None;
         }
+        let d = self.grid_degree(axes)?;
+        self.seed_grid(axes, d)
+    }
+
+    pub(super) fn grid_degree(&self, axes: &[(&Rat, &Rat)]) -> Option<usize> {
         let mut degrees = vec![0usize; self.slots.len()];
         for ((_, slot), (_, step)) in self.inputs.iter().zip(axes) {
             degrees[*slot] = usize::from(!step.is_zero());
@@ -47,7 +52,10 @@ impl EvaluationPlan {
             }
             degrees[i] = d;
         }
-        let d = *degrees.last()?;
+        degrees.last().copied()
+    }
+
+    pub(super) fn seed_grid(&mut self, axes: &[(&Rat, &Rat)], d: usize) -> Option<LiftedGrid> {
         let mut x: Vec<_> = axes.iter().map(|&(start, _)| start.clone()).collect();
         let mut seeds = Vec::with_capacity(d + 1);
         let mut scale = Nat::from_u64(1);
