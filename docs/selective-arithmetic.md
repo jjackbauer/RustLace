@@ -10,6 +10,7 @@ the units place and a negative position counts right. A window always proceeds t
 [Phase 36](high-product.md) bounds the omitted low product and measures the cost of caching reciprocal transforms.
 [Phase 37](divisor-reuse.md) measures reuse of the divisor transforms in cyclic remainder recovery.
 [Phase 38](parallel-high.md) splits the prepared high product across two workers per prime.
+[Phase 39](carry-blocks.md) proves and measures parallel carry transfer during CRT packing.
 
 ## Which path to use
 

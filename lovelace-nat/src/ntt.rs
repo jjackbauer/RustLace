@@ -5,6 +5,7 @@
 //! floating point value is formed anywhere, so the product is exact for every input.
 
 use std::sync::OnceLock;
+mod carry;
 pub(crate) mod high;
 
 /// First transform prime; 3 is a primitive root and p1 - 1 = 119 * 2^23.
@@ -452,31 +453,12 @@ fn crt_reconstruct(r1: u64, r2: u64, r3: u64, constants: &Crt) -> u128 {
 
 /// Reconstructs coefficients, propagates carry in base 2^32, and packs limbs.
 fn crt_pack(r1: &[u64], r2: &[u64], r3: &[u64], convolution_len: usize) -> Vec<u64> {
-    let constants = crt_constants();
-    let mut digits: Vec<u32> = Vec::with_capacity(convolution_len + 3);
-    let mut carry: u128 = 0;
-    for index in 0..convolution_len {
-        let coefficient = crt_reconstruct(r1[index], r2[index], r3[index], constants) + carry;
-        digits.push((coefficient & DIGIT_MASK as u128) as u32);
-        carry = coefficient >> DIGIT_BITS;
-    }
-    while carry != 0 {
-        digits.push((carry & DIGIT_MASK as u128) as u32);
-        carry >>= DIGIT_BITS;
-    }
-    let mut limbs: Vec<u64> = Vec::with_capacity(digits.len() / 2 + 1);
-    let mut index = 0usize;
-    while index + 1 < digits.len() {
-        limbs.push(digits[index] as u64 | ((digits[index + 1] as u64) << DIGIT_BITS));
-        index += 2;
-    }
-    if index < digits.len() {
-        limbs.push(digits[index] as u64);
-    }
-    while limbs.last() == Some(&0) {
-        limbs.pop();
-    }
-    limbs
+    carry::pack(
+        &r1[..convolution_len],
+        &r2[..convolution_len],
+        &r3[..convolution_len],
+        crate::thread_budget(),
+    )
 }
 
 /// base^exponent mod prime.
