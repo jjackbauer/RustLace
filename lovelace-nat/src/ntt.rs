@@ -296,12 +296,7 @@ fn convolve_mod<T: Copy + Into<u64> + Sync>(
 ) -> Vec<u64> {
     let forward = |digits: &[T], lanes| {
         debug_assert!(!digits.is_empty());
-        let mut v = vec![0; transform_len];
-        for (word, &digit) in v.iter_mut().zip(digits) {
-            *word = digit.into() % prime;
-        }
-        ntt(&mut v, prime, false, lanes);
-        v
+        pruned::forward(digits, transform_len, prime, lanes)
     };
     // The first call may transform both operands in parallel. A hit
     // needs only the changing operand and never clones the saved vector.
@@ -326,7 +321,14 @@ fn convolve_mod<T: Copy + Into<u64> + Sync>(
         pointwise(&mut x, &y, prime);
         x
     };
-    ntt(&mut left, prime, true, 3);
+    // Cached spectra represent a cyclic product. Its tail wraps around.
+    let keep = if slot.is_some() {
+        transform_len
+    } else {
+        a.len() + b.len() - 1
+    };
+    partition::inverse_prefix(&mut left, prime, keep);
+    left.truncate(keep);
     left
 }
 
@@ -338,6 +340,7 @@ fn pointwise(a: &mut [u64], b: &[u64], prime: u64) {
 }
 
 mod partition;
+mod pruned;
 use partition::ntt;
 
 /// Precomputed Garner constants for the three-prime CRT.

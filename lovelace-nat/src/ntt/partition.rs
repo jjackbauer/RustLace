@@ -5,7 +5,7 @@ use super::{P1, P2, P3, ROOT, mul_mod, pow_mod};
 // join and scheduling charge in the same units.
 const LAUNCH: usize = 1 << 18;
 
-fn parts(n: usize, available: usize) -> usize {
+pub(super) fn parts(n: usize, available: usize) -> usize {
     let d = n.ilog2() as usize;
     if available >= 4 && 4 * n + 2 * LAUNCH < d * n {
         4
@@ -33,6 +33,25 @@ pub(super) fn ntt(values: &mut [u64], prime: u64, inverse: bool, lanes: usize) {
 }
 
 fn transform<const P: u64>(values: &mut [u64], inverse: bool, count: usize) {
+    run::<P>(values, inverse, count, values.len())
+}
+
+pub(super) fn inverse_prefix(values: &mut [u64], prime: u64, keep: usize) {
+    let n = values.len();
+    if n <= 1 {
+        return;
+    }
+    debug_assert!(keep > n / 2 && keep <= n);
+    let count = parts(n, crate::thread_budget() / 3);
+    match prime {
+        P1 => run::<P1>(values, true, count, keep),
+        P2 => run::<P2>(values, true, count, keep),
+        P3 => run::<P3>(values, true, count, keep),
+        _ => unreachable!(),
+    }
+}
+
+fn run<const P: u64>(values: &mut [u64], inverse: bool, count: usize, keep: usize) {
     let n = values.len();
     let mut j = 0usize;
     for i in 1..n {
@@ -46,25 +65,37 @@ fn transform<const P: u64>(values: &mut [u64], inverse: bool, count: usize) {
             values.swap(i, j);
         }
     }
+    finish::<P>(values, inverse, count, 2, keep);
+}
+
+pub(super) fn finish<const P: u64>(
+    values: &mut [u64],
+    inverse: bool,
+    count: usize,
+    start: usize,
+    keep: usize,
+) {
+    let n = values.len();
+    debug_assert!(n / count >= start / 2);
     let width = n / count;
     if count == 1 {
-        stages::<P>(values, 2, inverse);
+        limited::<P>(values, start, inverse, keep);
     } else {
         // Every stage through width is local. One join before all
         // cross-region stages, with no barriers inside the local work.
         let (first, rest) = values.split_at_mut(width);
         std::thread::scope(|scope| {
             for piece in rest.chunks_exact_mut(width) {
-                scope.spawn(move || stages::<P>(piece, 2, inverse));
+                scope.spawn(move || stages::<P>(piece, start, inverse));
             }
-            stages::<P>(first, 2, inverse);
+            stages::<P>(first, start, inverse);
         });
-        stages::<P>(values, 2 * width, inverse);
+        limited::<P>(values, 2 * width, inverse, keep);
     }
     // Restore canonical residues before exposing spectra or CRT inputs.
     if inverse {
         let scale = factor::<P>(pow_mod(n as u64, P - 2, P));
-        for v in values {
+        for v in &mut values[..keep] {
             *v = residue::<P>(*v, scale);
         }
     } else {
@@ -88,12 +119,12 @@ fn factor<const P: u64>(w: u64) -> u64 {
 }
 
 #[inline]
-fn residue<const P: u64>(x: u64, c: u64) -> u64 {
+pub(super) fn residue<const P: u64>(x: u64, c: u64) -> u64 {
     debug_assert!(x < 18 * P);
     ((u128::from(x.wrapping_mul(c)) * u128::from(P)) >> 64) as u64
 }
 
-fn powers<const P: u64>(len: usize, inverse: bool) -> std::borrow::Cow<'static, [u64]> {
+pub(super) fn powers<const P: u64>(len: usize, inverse: bool) -> std::borrow::Cow<'static, [u64]> {
     use std::{borrow::Cow, sync::OnceLock};
     type Row = [OnceLock<Vec<u64>>; TABLE_LOG];
     static TABLE: [Row; 6] = [const { [const { OnceLock::new() }; TABLE_LOG] }; 6];
@@ -124,7 +155,11 @@ fn powers<const P: u64>(len: usize, inverse: bool) -> std::borrow::Cow<'static, 
     Cow::Borrowed(TABLE[row + usize::from(inverse)][index].get_or_init(build))
 }
 
-fn stages<const P: u64>(values: &mut [u64], mut len: usize, inverse: bool) {
+fn stages<const P: u64>(values: &mut [u64], len: usize, inverse: bool) {
+    limited::<P>(values, len, inverse, values.len())
+}
+
+fn limited<const P: u64>(values: &mut [u64], mut len: usize, inverse: bool, keep: usize) {
     while len <= values.len() {
         // Use the global stage width so partition joins never reset the
         // count. At most 21 stages are supported, so one checkpoint suffices.
@@ -134,6 +169,23 @@ fn stages<const P: u64>(values: &mut [u64], mut len: usize, inverse: bool) {
             }
         }
         let twists = powers::<P>(len, inverse);
+        // Only the last stage has no subsequent dependencies. Compute
+        // both branches through keep-half, then just the low outputs.
+        if len == values.len() && keep < len {
+            let half = len / 2;
+            let k = keep - half;
+            let (lo, hi) = values.split_at_mut(half);
+            for i in 0..k {
+                let even = lo[i];
+                let odd = residue::<P>(hi[i], twists[i]);
+                lo[i] = even + odd;
+                hi[i] = even + P - odd;
+            }
+            for i in k..half {
+                lo[i] += residue::<P>(hi[i], twists[i]);
+            }
+            break;
+        }
         for block in values.chunks_exact_mut(len) {
             let (low, high) = block.split_at_mut(len / 2);
             for ((a, b), &twist) in low.iter_mut().zip(high).zip(twists.iter()) {

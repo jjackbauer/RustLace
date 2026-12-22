@@ -15,6 +15,7 @@ the units place and a negative position counts right. A window always proceeds t
 [Phase 41](lazy-butterfly.md) bounds unreduced butterfly values and measures shared root-power tables.
 [Phase 42](reciprocal.md) proves when precomputed multipliers give exact remainders without correction.
 [Phase 43](transform-basis.md) selects the digit width and prime count for ordinary products.
+[Phase 44](pruned-transforms.md) prunes zero inputs and unused inverse outputs in exact transforms.
 
 ## Which path to use
 

@@ -32,12 +32,7 @@ fn three<T: Send>(points: usize, f: impl Fn(usize, u64) -> T + Sync) -> [T; 3] {
 }
 
 fn transform(a: &[u32], points: usize, prime: u64) -> Vec<u64> {
-    let mut v = vec![0; points];
-    for (slot, &digit) in v.iter_mut().zip(a) {
-        *slot = u64::from(digit) % prime;
-    }
-    ntt(&mut v, prime, false, 6);
-    v
+    super::pruned::forward(a, points, prime, 6)
 }
 
 fn forward(x: &[u32], cut: usize, points: usize, prime: u64) -> Pair {
