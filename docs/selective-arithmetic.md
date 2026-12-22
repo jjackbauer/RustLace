@@ -20,6 +20,7 @@ the units place and a negative position counts right. A window always proceeds t
 [Phase 46](selective-window.md) derives interval sample requirements and certifies high-product carries.
 [Phase 47](block-fusion.md) aligns multiple reciprocal products on one transform grid.
 [Phase 48](reciprocal-lift.md) constructs exact reciprocals from rounded prefixes and certifies the last correction.
+[Phase 49](split-division.md) uses a half-precision reciprocal across two blocks for one-off division.
 
 ## Which path to use
 

@@ -3,6 +3,7 @@ use crate::{Nat, ntt};
 use std::ops::Range;
 
 mod lift;
+pub(crate) mod split;
 
 /// A fixed positive divisor and a reciprocal reusable up to a limb budget.
 /// Larger dividends fall back to ordinary division without loss of precision.
@@ -97,9 +98,9 @@ impl PreparedDivisor {
     }
 }
 
-// For both the reciprocal seed and prepared quotient, 0 <= value - q*d < 3d.
+// For reciprocal seeds, prepared estimates and split blocks, 0 <= value - q*d < 3d.
 // The cyclic modulus exceeds that bound, so the modular difference
-// is already the full residual before the two existing corrections.
+// is already the full residual before correction.
 fn residual(spectra: &ntt::DivisorSpectra, d: &Nat, value: &Nat, q: &Nat) -> Option<Nat> {
     if q.limb_count().min(d.limb_count()) < crate::ntt_threshold()
         || q.limb_count().max(d.limb_count()) <= 256

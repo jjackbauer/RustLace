@@ -5,13 +5,9 @@ fn power(width: usize) -> Nat {
     Nat::from_u64(1).shift_limbs(width)
 }
 
-pub(super) fn reciprocal(d: &Nat, width: usize, spectra: &DivisorSpectra) -> Option<Nat> {
+// Return the lower reciprocal at scale B^(n+h) and the discarded limb count.
+pub(super) fn seed(d: &Nat, h: usize) -> Option<(Nat, usize)> {
     let n = d.limb_count();
-    let p = width - n;
-    if p < 512 || n < 512 {
-        return Some(power(width).div_rem(d)?.0);
-    }
-    let h = p.div_ceil(2) + 1;
     // J = B^drop. Round the divisor upward, so the seed is a lower bound.
     // When drop > 0, J*S <= d^2 for S = B^(n+h). Otherwise use d exactly.
     let drop = n.saturating_sub(h + 2);
@@ -21,6 +17,17 @@ pub(super) fn reciprocal(d: &Nat, width: usize, spectra: &DivisorSpectra) -> Opt
     }
     // Each recursive divisor needs its own spectra.
     let y = reciprocal(&top, n + h - drop, &DivisorSpectra::default())?;
+    Some((y, drop))
+}
+
+pub(super) fn reciprocal(d: &Nat, width: usize, spectra: &DivisorSpectra) -> Option<Nat> {
+    let n = d.limb_count();
+    let p = width - n;
+    if p < 512 || n < 512 {
+        return Some(power(width).div_rem(d)?.0);
+    }
+    let h = p.div_ceil(2) + 1;
+    let (y, drop) = seed(d, h)?;
     let s = power(n + h);
     let e = match super::residual(spectra, d, &s, &y) {
         Some(e) => e,

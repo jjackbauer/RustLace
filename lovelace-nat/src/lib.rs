@@ -588,13 +588,21 @@ impl Nat {
 
     /// Division returning quotient and remainder; `None` on a zero divisor.
     ///
-    /// For wide divisors and sufficiently long quotients, try Burnikel-Ziegler. Its
+    /// Balanced wide inputs share a short reciprocal across two blocks.
+    /// On fallback, sufficiently wide inputs try Burnikel-Ziegler. Its
     /// answer is *verified* (`q*d + r == n` and `r < d`) before it is published; anything else
     /// falls back to long division, so the result is exact whatever the fast path does.
     pub fn div_rem(&self, divisor: &Nat) -> Option<(Nat, Nat)> {
         // Short quotients need only a few long-division steps.
         let width = divisor.limbs().len();
-        if width >= BZ_THRESHOLD && self.limbs().len().saturating_sub(width) >= width / 4 {
+        let p = self.limb_count().saturating_sub(width);
+        if (4096..=ntt::MAX_NTT_LIMBS).contains(&width)
+            && (width / 2..=width + 1).contains(&p)
+            && let Some(result) = selective::split::divide(self, divisor)
+        {
+            return Some(result);
+        }
+        if width >= BZ_THRESHOLD && p >= width / 4 {
             if let Some((q, r)) = bz::div_rem_bz(self.limbs(), divisor.limbs()) {
                 let quotient = Nat::from_limbs(q);
                 let remainder = Nat::from_limbs(r);
