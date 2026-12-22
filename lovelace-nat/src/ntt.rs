@@ -1,10 +1,12 @@
 //! Exact multiplication by number-theoretic transform.
 //!
-//! The operands are cut into 32-bit digits, convolved modulo three NTT-friendly primes, and
+//! Ordinary products can change the digit width and prime count. Fixed-layout products use
+//! 32-bit digits and three NTT-friendly primes. Residues are
 //! recombined by the Chinese remainder theorem. The whole path is integer arithmetic: no
 //! floating point value is formed anywhere, so the product is exact for every input.
 
 use std::sync::OnceLock;
+mod basis;
 mod carry;
 pub(crate) mod high;
 
@@ -62,6 +64,9 @@ fn mul_ntt_with_limit(a: &[u64], b: &[u64], limit_log2: u32) -> Vec<u64> {
         return Vec::new();
     }
     if fits_transform(a.len(), b.len(), limit_log2) {
+        if let Some(out) = basis::product(a, b) {
+            return out;
+        }
         let digits_a = to_digits(a);
         let digits_b = to_digits(b);
         if digits_a.is_empty() || digits_b.is_empty() {
@@ -282,18 +287,18 @@ const PARALLEL_NTT_LENGTH: usize = 8192;
 const PARALLEL_PAIR_LENGTH: usize = 8192;
 
 /// One prime's contribution: forward transform, pointwise product, inverse transform.
-fn convolve_mod(
-    a: &[u32],
-    b: &[u32],
+fn convolve_mod<T: Copy + Into<u64> + Sync>(
+    a: &[T],
+    b: &[T],
     transform_len: usize,
     prime: u64,
     slot: Option<&OnceLock<Vec<u64>>>,
 ) -> Vec<u64> {
-    let forward = |digits: &[u32], lanes| {
+    let forward = |digits: &[T], lanes| {
         debug_assert!(!digits.is_empty());
         let mut v = vec![0; transform_len];
         for (word, &digit) in v.iter_mut().zip(digits) {
-            *word = u64::from(digit) % prime;
+            *word = digit.into() % prime;
         }
         ntt(&mut v, prime, false, lanes);
         v
