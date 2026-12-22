@@ -601,11 +601,27 @@ impl Rat {
 
     /// Addition.
     pub fn add(&self, other: &Rat) -> Rat {
+        if self.den.is_one() && other.den.is_one() {
+            return Rat {
+                num: self.num.add(&other.num),
+                den: Nat::from_u64(1),
+            };
+        }
         if self.is_zero() {
             return other.clone();
         }
         if other.is_zero() {
             return self.clone();
+        }
+        // Adding an integer k preserves gcd(a + k*b, b) = gcd(a, b).
+        if self.den.is_one() || other.den.is_one() {
+            let (integer, fraction) = if self.den.is_one() {
+                (self, other)
+            } else {
+                (other, self)
+            };
+            let offset = integer.num.mul(&Int::from_nat(fraction.den.clone()));
+            return Rat::from_reduced(fraction.num.add(&offset), fraction.den.clone());
         }
         // Use the least common multiple of the denominators rather than their product.
         let common = self.den.gcd(&other.den);
@@ -644,6 +660,12 @@ impl Rat {
 
     /// Subtraction.
     pub fn sub(&self, other: &Rat) -> Rat {
+        if self.den.is_one() && other.den.is_one() {
+            return Rat {
+                num: self.num.sub(&other.num),
+                den: Nat::from_u64(1),
+            };
+        }
         self.add(&other.neg())
     }
 
@@ -660,6 +682,12 @@ impl Rat {
 
     /// Multiplication, with cross-cancellation before the products are formed.
     pub fn mul(&self, other: &Rat) -> Rat {
+        if self.den.is_one() && other.den.is_one() {
+            return Rat {
+                num: self.num.mul(&other.num),
+                den: Nat::from_u64(1),
+            };
+        }
         if self.is_zero() || other.is_zero() {
             return Rat::zero();
         }
@@ -1304,5 +1332,45 @@ mod tests {
         assert_eq!(Limits::unlimited().check_digits(usize::MAX), Ok(()));
         // A bit-only budget never refuses a digit preflight.
         assert_eq!(Limits::bits(1).check_digits(usize::MAX), Ok(()));
+    }
+}
+
+#[cfg(test)]
+mod integer_path_tests {
+    use super::*;
+    #[test]
+    fn compare_to_full_denominator_construction() {
+        let big = Rat::from_i64(-3).pow_i64(160).unwrap();
+        for k in [
+            Rat::zero(),
+            Rat::from_i64(-1),
+            Rat::from_i64(7),
+            big.clone(),
+        ] {
+            for f in [
+                Rat::zero(),
+                Rat::from_i64(-7),
+                Rat::from_decimal("-1.25").unwrap(),
+                big.div(&Rat::from_i64(11)).unwrap(),
+                big.clone(),
+            ] {
+                let shift = k.num.mul(&Int::from_nat(f.den.clone()));
+                let sum = Rat::from_parts(f.num.add(&shift), f.den.clone()).unwrap();
+                assert_eq!(k.add(&f), sum);
+                assert_eq!(f.add(&k), sum);
+                assert_eq!(
+                    k.sub(&f),
+                    Rat::from_parts(shift.sub(&f.num), f.den.clone()).unwrap()
+                );
+                assert_eq!(
+                    f.sub(&k),
+                    Rat::from_parts(f.num.sub(&shift), f.den.clone()).unwrap()
+                );
+                assert_eq!(
+                    k.mul(&f),
+                    Rat::from_parts(k.num.mul(&f.num), f.den.clone()).unwrap()
+                );
+            }
+        }
     }
 }
