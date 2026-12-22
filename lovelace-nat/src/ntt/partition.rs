@@ -159,7 +159,35 @@ fn stages<const P: u64>(values: &mut [u64], len: usize, inverse: bool) {
     limited::<P>(values, len, inverse, values.len())
 }
 
+// Reciprocal.stage proves that discarding 30 bits and rounding up
+// preserves the residue for inputs to stages 1..=17. The final scale
+// can consume 18P representatives and must keep the wide product.
+#[cfg(test)]
+#[inline]
+fn stage_residue<const P: u64>(x: u64, c: u64) -> u64 {
+    debug_assert!(x < 17 * P);
+    (((x.wrapping_mul(c) >> 30) + 1) * P) >> 34
+}
+
 fn limited<const P: u64>(values: &mut [u64], mut len: usize, inverse: bool, keep: usize) {
+    // The first two dense stages have three unity factors per quartet.
+    // Keep their intermediate sums in registers. Pruned starts skip this.
+    if len == 2 && values.len() >= 8 {
+        let twist = powers::<P>(4, inverse)[1];
+        for v in values.chunks_exact_mut(4) {
+            let (a, b, c, d) = (v[0], v[1], v[2], v[3]);
+            debug_assert!(a < P && b < P && c < P && d < P);
+            let even = a + b;
+            let odd = a + P - b;
+            let sum = if c + d >= P { c + d - P } else { c + d };
+            let diff = residue::<P>(c + P - d, twist);
+            v[0] = even + sum;
+            v[1] = odd + diff;
+            v[2] = even + P - sum;
+            v[3] = odd + P - diff;
+        }
+        len = 8;
+    }
     while len <= values.len() {
         // Use the global stage width so partition joins never reset the
         // count. At most 21 stages are supported, so one checkpoint suffices.
@@ -208,6 +236,9 @@ mod tests {
         let verify = |x: u64, w: u64| {
             let c = factor::<P>(w);
             let product = u128::from(x) * u128::from(w);
+            if x < 17 * P {
+                assert_eq!(stage_residue::<P>(x, c), (product % u128::from(P)) as u64);
+            }
             assert_eq!(residue::<P>(x, c), (product % u128::from(P)) as u64);
             assert_eq!(
                 (u128::from(x) * u128::from(c)) >> 64,
@@ -239,6 +270,14 @@ mod tests {
         let low = x.wrapping_mul(factor::<P2>(w));
         let result = (u128::from(low) * u128::from(P2)) >> 64;
         assert_eq!(result, (u128::from(x) * u128::from(w)) % u128::from(P2) + 1);
+    }
+
+    #[test]
+    fn prefix_is_not_an_inverse_scale_replacement() {
+        let x = 18_081_644_559u64;
+        let c = factor::<P2>(447_316_785);
+        let rounded = (((x.wrapping_mul(c) >> 30) + 1) * P2) >> 34;
+        assert_eq!(rounded, residue::<P2>(x, c) + 1);
     }
 
     #[test]

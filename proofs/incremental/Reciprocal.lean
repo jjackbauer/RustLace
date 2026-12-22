@@ -132,4 +132,111 @@ theorem narrowExact (p w x : Nat) (hp : 0 < p) (hx : x < 2^32) :
   rw [← correction _ _ (by omega)]
   have eq := Nat.sub_add_cancel h.1
   exact (Nat.add_mul_mod_self_right _ _ _).symm.trans (congrArg (fun t => t%p) eq)
+
+-- Recover the residue with a rounded prefix of the wrapped word.
+theorem prefixExact (d s p w x c e : Nat) (hd : 0 < d) (hs : 0 < s) (hp : 0 < p)
+    (hc : c*p = d*s*w+e) (budget : x*e+d*p < d*s) :
+    ((x*c%(d*s)/d+1)*p)/s = x*w%p := by
+  let b := d*s
+  let l := x*c%b
+  let q := x*c/b
+  let r := x*w%p
+  have hb : 0 < b := Nat.mul_pos hd hs
+  have small : x*e < b := by
+    have := Nat.mul_pos hd hp
+    unfold b
+    omega
+  have hq : q = x*w/p := (split b p w x c e hb hp hc small).1
+  have rem : l*p = b*r+x*e := by
+    have u : b*q+l = x*c := Nat.div_add_mod _ _
+    have v : q*p+r = x*w := by rw [hq, Nat.mul_comm]; exact Nat.div_add_mod _ _
+    have f : b*(q*p)+l*p = b*(q*p)+(b*r+x*e) := by
+      rw [← Nat.mul_assoc, ← Nat.add_mul, u, Nat.mul_assoc, hc, Nat.mul_add,
+          Nat.mul_left_comm x, ← Nat.add_assoc, Nat.mul_assoc b q p, ← Nat.mul_add, v]
+    exact Nat.add_left_cancel f
+  let a := d-l%d
+  have ha : a < d ∨ a = d := by unfold a; omega
+  have pad : d*(l/d+1) = l+a := by
+    have := Nat.div_add_mod l d
+    have := Nat.mod_lt l hd
+    rw [Nat.mul_add, Nat.mul_one]
+    unfold a
+    omega
+  -- For exact multiples the padding equals d, so a strict budget is needed.
+  have h : x*e+a*p < b := by
+    have := Nat.mul_le_mul_right p (show a ≤ d by omega)
+    unfold b
+    omega
+  change ((l/d+1)*p)/s = r
+  rw [← Nat.mul_div_mul_left _ _ hd, ← Nat.mul_assoc, pad, Nat.add_mul, rem,
+      Nat.add_assoc, Nat.mul_add_div hb, Nat.div_eq_of_lt h, Nat.add_zero]
+
+theorem stage (p w x : Nat) (hp : 0 < p) (hmax : p ≤ 1004535809)
+    (hw : w < p) (hx : x < 17*p) :
+    let c := factor (2^64) p w
+    let t := x*c%2^64/2^30 + 1
+    c < 2^64 ∧ t*p < 2^64 ∧ t*p/2^34 = x*w%p := by
+  obtain ⟨e,he,h⟩ := rounding (2^64) p w hp
+  have h1 := Nat.mul_le_mul (show x ≤ 17*1004535809 by omega)
+    (show e ≤ 1004535809 by omega)
+  have budget : x*e+2^30*p < 2^30*2^34 := by omega
+  refine ⟨fits _ _ _ hp (by omega) hw, ?_, prefixExact (2^30) (2^34) p w x _ e
+    (by decide) (by decide) hp h budget⟩
+  have hl := Nat.mod_lt (x*factor (2^64) p w) (show 0 < 2^64 by decide)
+  apply Nat.lt_of_le_of_lt (Nat.mul_le_mul (show x*factor (2^64) p w%2^64/2^30+1 ≤ 2^34 by omega) hmax)
+  decide
+
+theorem stageLimit :
+    let p := 1004535809
+    let x := 18081644559
+    let w := 447316785
+    17*p ≤ x ∧ x < 18*p ∧ w < p ∧
+      (x*factor (2^64) p w%2^64/2^30+1)*p/2^34 = x*w%p+1 := by decide
+
+-- Exact equality of the lazy representatives, including subtraction.
+def butterfly (p w a b : Nat) :=
+  let t := b*w%p
+  (a+t, a+p-t)
+
+theorem quartet (p w a b c d : Nat) (ha : a<p) (hb : b<p) (hc : c<p) (hd : d<p) :
+    let u := butterfly p 1 a b
+    let v := butterfly p 1 c d
+    let s := if c+d ≥ p then c+d-p else c+d
+    let t := (c+p-d)*w%p
+    (butterfly p 1 u.1 v.1, butterfly p w u.2 v.2) =
+      ((a+b+s, a+b+p-s), (a+p-b+t, a+p-b+p-t)) ∧
+    a+b < 2*p ∧ a+p-b < 2*p ∧ c+p-d < 2*p ∧ s < p ∧ t < p ∧
+    a+b+s < 3*p ∧ a+p-b+t < 3*p ∧ a+b+p-s < 3*p ∧ a+p-b+p-t < 3*p := by
+  have h : (c+d)%p = if c+d ≥ p then c+d-p else c+d := correction _ _ (by omega)
+  have hs := Nat.mod_lt (c+d) (show 0 < p by omega)
+  have ht := Nat.mod_lt ((c+p-d)*w) (show 0 < p by omega)
+  simp only [butterfly, Nat.mul_one, Nat.mod_eq_of_lt hb, Nat.mod_eq_of_lt hd, ← h]
+  constructor
+  · trivial
+  · omega
+
+-- For fixed word size b = d*s, a full prefix range fits a word
+-- iff p < d. Increasing d can only shrink the admissible noise budget.
+theorem wordFit (d s p : Nat) (hs : 0 < s) (pos : 0 < d) :
+    (∀ l < d*s, (l/d+1)*p < d*s) ↔ p < d := by
+  constructor
+  · intro h
+    have h1 := h (d*(s-1)) (Nat.mul_lt_mul_of_pos_left (by omega) pos)
+    rw [Nat.mul_div_cancel_left _ pos, Nat.sub_add_cancel hs, Nat.mul_comm d s] at h1
+    exact Nat.lt_of_mul_lt_mul_left h1
+  · intro hp l hl
+    rw [Nat.mul_comm] at hl
+    have h : l/d+1 ≤ s := (Nat.div_lt_iff_lt_mul pos).mpr hl
+    exact Nat.lt_of_le_of_lt (Nat.mul_le_mul_right p h)
+      (by rw [Nat.mul_comm d s]; exact Nat.mul_lt_mul_of_pos_left hp hs)
+
+theorem bestCut (d p x e b : Nat) (h : 2^29 ≤ p) (fit : p < 2^d)
+    (safe : x*e+2^d*p < b) : 30 ≤ d ∧ x*e+2^30*p < b := by
+  have k : 30 ≤ d := by
+    apply Nat.le_of_not_gt
+    intro bad
+    have := Nat.pow_le_pow_right (show 0 < 2 by decide) (show d ≤ 29 by omega)
+    omega
+  have := Nat.mul_le_mul_right p (Nat.pow_le_pow_right (show 0 < 2 by decide) k)
+  exact ⟨k, by omega⟩
 end Reciprocal

@@ -23,6 +23,7 @@ the units place and a negative position counts right. A window always proceeds t
 [Phase 49](split-division.md) uses a half-precision reciprocal across two blocks for one-off division.
 [Phase 50](projected-division.md) projects the lower block before resolving the upper remainder. Enable with `LOVELACE_PROJECT_QUOTIENT=1` for experiments.
 [Phase 51](worker-frontier.md) derives worker and storage bounds, then shares one forward transform across two products.
+[Phase 52](dense-tiles.md) derives the hardware limits of fused transform stages and measures dense quartets.
 
 ## Which path to use
 
