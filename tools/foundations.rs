@@ -75,7 +75,7 @@ fn main() {
 }
 
 // Standalone alternatives. These use the same Rat kernel as the compiled plan.
-fn horner(x: &Rat) -> Rat {
+pub(crate) fn horner(x: &Rat) -> Rat {
     Rat::from_i64(3)
         .mul(x)
         .add(&Rat::from_i64(2))
@@ -85,7 +85,7 @@ fn horner(x: &Rat) -> Rat {
         .mul(x)
         .add(&Rat::one())
 }
-fn grid(n: usize, step: &Rat, delta: bool) -> Rat {
+pub(crate) fn grid(n: usize, step: &Rat, delta: bool) -> Rat {
     let mut x = Rat::zero();
     if !delta {
         let mut result = Rat::zero();
@@ -129,7 +129,7 @@ impl Tree {
     }
 }
 // For x=i*a/b, b^4 P(x) is integral. Normalize only emitted values.
-fn scaled(n: usize, step: &Rat) -> Rat {
+pub(crate) fn scaled(n: usize, step: &Rat) -> Rat {
     let den = step.denominator().pow(4);
     let scale = Rat::from_nat(&den);
     let mut x = Rat::zero();

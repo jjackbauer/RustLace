@@ -1,6 +1,8 @@
 //! A register per unique node. Edges point to later instructions, so taking
 //! the least pending index settles every changed parent before its consumers.
 mod bindings;
+mod lifting;
+pub use lifting::LiftedGrid;
 mod product;
 use super::dag::{Node, Root};
 use crate::{Expr, Rat, cancel};
