@@ -56,6 +56,15 @@ impl EvaluationPlan {
     }
 
     pub(super) fn seed_grid(&mut self, axes: &[(&Rat, &Rat)], d: usize) -> Option<LiftedGrid> {
+        // Keep the baseline until representative workloads justify the equality checks.
+        self.seed_with::<false>(axes, d)
+    }
+
+    fn seed_with<const EARLY: bool>(
+        &mut self,
+        axes: &[(&Rat, &Rat)],
+        d: usize,
+    ) -> Option<LiftedGrid> {
         let mut x: Vec<_> = axes.iter().map(|&(start, _)| start.clone()).collect();
         let mut seeds = Vec::with_capacity(d + 1);
         let mut scale = Nat::from_u64(1);
@@ -96,21 +105,37 @@ impl EvaluationPlan {
                 y.numerator().mul(&Int::from_nat(q))
             });
         }
-        // Descend so every right-hand side belongs to the previous order.
-        for order in 1..=d {
-            if cancel::check() {
-                return None;
-            }
-            for j in (order..=d).rev() {
-                row[j] = row[j].sub(&row[j - 1]);
-            }
-        }
-        while row.len() > 1 && row.last()?.is_zero() {
-            row.pop();
-        }
+        differences::<EARLY>(&mut row)?;
         Some(LiftedGrid { row, scale })
     }
 }
+
+fn differences<const EARLY: bool>(row: &mut Vec<Int>) -> Option<()> {
+    // Descend so every right-hand side belongs to the previous order.
+    let d = row.len() - 1;
+    for order in 1..=d {
+        if cancel::check() {
+            return None;
+        }
+        // If this entire order is constant, every higher order is zero.
+        // Retain its first entry, then apply the usual zero trimming.
+        if EARLY && row[order..].iter().all(|x| x == &row[order - 1]) {
+            row.truncate(order);
+            break;
+        }
+        for j in (order..=d).rev() {
+            row[j] = row[j].sub(&row[j - 1]);
+        }
+    }
+    while row.len() > 1 && row.last()?.is_zero() {
+        row.pop();
+    }
+    Some(())
+}
+
+#[cfg(test)]
+mod triangle;
+
 impl LiftedGrid {
     /// Smallest positive integer clearing the entire sequence.
     pub fn scale(&self) -> &Nat {

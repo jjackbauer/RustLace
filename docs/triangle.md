@@ -103,3 +103,74 @@ done
 ```
 
 The 44 theorem declarations were checked with `#print axioms`. Only standard Lean axioms appeared. No Rust changes or benchmarks are part of this phase.
+
+## Rust follow-up · Testing an intermediate representation
+
+[Grid seeding](../lovelace-symbolics/src/cache/plan/lifting.rs) · [Exact checks and timing harness](../lovelace-symbolics/src/cache/plan/lifting/triangle.rs)
+
+The default remains the descending triangle. The experimental paths below run in tests. The engine stores samples from oldest to newest and computes forward differences. On the same numeric vector the order-$k$ output is $(-1)^k$ times the Phase 32 target. A change of subtraction direction is available at unit cost. A single sign change to a stored register is not free.
+
+**Later-register detour.** On the last three samples perform five edits, reading the current values at every step.
+
+1. $a\gets a-b$
+2. $c\gets c+a$
+3. $a\gets a+b$
+4. $c\gets c-b$
+5. $b\gets b-a$
+
+This yields $(a,b-a,c-2b+a)$ in terms of the original samples. Prepend each remaining earlier sample by sweeping upwards through the suffix, subtracting the just-updated predecessor. This costs $T(d)+2$ edits for $d\ge 2$. The detour changes both the intermediate values and traversal order. It tests whether these changes compensate for the extra edits in elapsed time. A single route cannot establish unrestricted optimality.
+
+**Constant-order shortcut.** Before each sweep, compare every active value with the first, stopping at the first mismatch. If all agree, retain one copy and skip the remaining sweeps. The next order is identically zero, and all later orders stay zero. Keep the usual trailing-zero normalization. If effective degree $r<d$, the shortcut saves $T(d-r)$ subtractions before charging comparisons. For a quadratic with declared bound 256 this leaves 511 of 32,896 subtractions. Comparisons and input-dependent branching fall outside the fixed straight-line model.
+
+**Correctness.** The tests compare all three paths with signed binomial dot products on 144 rows across 24 degree bounds through 256. Cases include powers, alternating wide integers, quadratics, constants, zeros and a final sample that breaks a constant prefix. Another test checks scale, row and 100 exact rational outputs on a cancelled degree-32 expression with step $1/3$.
+
+**Measurements.** Linux x86-64, AMD EPYC 9V74, rustc 1.100.1, release profile. Each cell gives the median of five process medians in nanoseconds per conversion or setup. Inside each process the harness rotates order, discards a warm-up and takes nine conversion or ten setup measurements. Conversion excludes input cloning and checks the result outside timing. Setup includes degree analysis, seed evaluation, scaling, conversion and grid disposal. Plans are built before timing. The measured baseline uses the original loop in the same binary. Ratios are baseline time divided by candidate time. Small differences can be noise on a shared host.
+
+### Conversion alone
+
+| Bound | Samples | Baseline | Detour | Early stop | Detour ratio | Early ratio |
+|---:|---|---:|---:|---:|---:|---:|
+| 2 | power | 172 | 247 | 182 | 0.70× | 0.95× |
+| 2 | wide | 535 | 842 | 544 | 0.64× | 0.98× |
+| 2 | quadratic | 161 | 225 | 169 | 0.72× | 0.95× |
+| 2 | constant | 323 | 478 | 46 | 0.68× | 7.02× |
+| 8 | power | 3,693 | 3,783 | 3,886 | 0.98× | 0.95× |
+| 8 | wide | 5,884 | 6,451 | 5,964 | 0.91× | 0.99× |
+| 8 | quadratic | 2,465 | 2,747 | 1,374 | 0.90× | 1.79× |
+| 8 | constant | 2,394 | 2,828 | 176 | 0.85× | 13.60× |
+| 32 | power | 57,005 | 59,072 | 58,527 | 0.97× | 0.97× |
+| 32 | wide | 89,209 | 89,035 | 86,117 | 1.00× | 1.04× |
+| 32 | quadratic | 28,500 | 33,182 | 6,494 | 0.86× | 4.39× |
+| 32 | constant | 27,104 | 30,716 | 707 | 0.88× | 38.34× |
+| 128 | power | 1,280,099 | 1,345,857 | 1,261,240 | 0.95× | 1.01× |
+| 128 | wide | 1,307,229 | 1,394,240 | 1,321,531 | 0.94× | 0.99× |
+| 128 | quadratic | 356,385 | 429,924 | 27,542 | 0.83× | 12.94× |
+| 128 | constant | 352,769 | 426,068 | 2,864 | 0.83× | 123.17× |
+| 256 | power | 7,234,964 | 7,530,628 | 7,330,178 | 0.96× | 0.99× |
+| 256 | wide | 5,122,949 | 5,472,372 | 5,353,425 | 0.94× | 0.96× |
+| 256 | quadratic | 1,539,858 | 1,790,543 | 55,012 | 0.86× | 27.99× |
+| 256 | constant | 1,505,196 | 1,713,278 | 5,758 | 0.88× | 261.41× |
+
+### Full grid setup
+
+The full-degree expression is $x^d$. The cancelled case is $x^d-x^d+x^2$. Both start at zero with unit step.
+
+| Bound | Expression | Baseline | Early stop | Early ratio |
+|---:|---|---:|---:|---:|
+| 8 | Full | 11,310 | 11,456 | 0.99× |
+| 8 | Cancelled | 17,045 | 15,830 | 1.08× |
+| 32 | Full | 92,924 | 93,425 | 0.99× |
+| 32 | Cancelled | 88,422 | 68,923 | 1.28× |
+| 128 | Full | 1,537,324 | 1,539,963 | 1.00× |
+| 128 | Cancelled | 663,920 | 324,921 | 2.04× |
+| 256 | Full | 8,762,103 | 8,799,385 | 1.00× |
+| 256 | Cancelled | 2,282,200 | 806,449 | 2.83× |
+
+**Decision.** Keep the baseline enabled. The detour showed no consistent benefit. Early termination helped when the bound greatly exceeded the actual degree. At bound 256 the quadratic conversion alone was about 28× faster, while setup of the cancelled expression improved 2.83×. Full-degree setup was within 1.3% of baseline at all four bounds. The prevalence of cancellation in real workloads remains unmeasured.
+
+To reproduce from the repository root, run the timing command five times and take medians by column.
+
+```sh
+cargo test --release -p lovelace-symbolics
+cargo test --release -p lovelace-symbolics triangle::compare -- --ignored --nocapture --test-threads=1
+```
