@@ -11,6 +11,7 @@ mod blocks;
 mod carry;
 pub(crate) mod high;
 pub(crate) mod projection;
+pub(crate) mod shared;
 
 /// First transform prime; 3 is a primitive root and p1 - 1 = 119 * 2^23.
 const P1: u64 = 998_244_353;

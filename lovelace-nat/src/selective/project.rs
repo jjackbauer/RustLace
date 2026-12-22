@@ -32,18 +32,32 @@ pub(crate) fn divide(x: &Nat, d: &Nat) -> Option<(Nat, Nat)> {
     // x = (aH+b)t+c. Project both quotient blocks with the same y.
     // The error E = S-dy is below 3d by the rounded seed bound.
     let (b, a) = x.limbs()[n - 1..].split_at(k);
-    let ((fixed, high), e) = join(
-        || ntt::projection::Fixed::start(a, y.limbs(), h),
-        || rem(&Nat::from_u64(1).shift_limbs(n + h), &y),
-    );
-    let e = e?;
-    let u = high.get(h + 1..).unwrap_or_default();
-    // U is an uncorrected high estimate. Align b*y with U*floor(E/J)
-    // at W = S/(JH), combining both before discarding the low digits.
     let cut = n + h - k - drop;
     let shift = cut - (h + 1);
     let b = Nat::from_limbs(b.to_vec()).shift_limbs(shift);
-    let sum = fixed.finish(b.limbs(), u, e.limbs().get(drop..).unwrap_or_default());
+    let scale = Nat::from_u64(1).shift_limbs(n + h);
+    let (high, sum) = if let Some((shared, high, dy, grid)) =
+        ntt::shared::Shared::start(a, y.limbs(), b.limbs(), d.limbs(), h, &spectra)
+    {
+        let e = super::folded_difference(&scale, dy, grid)?;
+        let sum = shared.finish(
+            high.get(h + 1..).unwrap_or_default(),
+            e.limbs().get(drop..).unwrap_or_default(),
+        );
+        (high, sum)
+    } else {
+        let ((fixed, high), e) = join(
+            || ntt::projection::Fixed::start(a, y.limbs(), h),
+            || rem(&scale, &y),
+        );
+        let e = e?;
+        let sum = fixed.finish(
+            b.limbs(),
+            high.get(h + 1..).unwrap_or_default(),
+            e.limbs().get(drop..).unwrap_or_default(),
+        );
+        (high, sum)
+    };
     let v = Nat::from_limbs(high)
         .shift_limbs(k + shift)
         .add(&Nat::from_limbs(sum));

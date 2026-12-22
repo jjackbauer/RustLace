@@ -1,0 +1,3 @@
+cpus,digits,pairs,median_P50_ms,median_P51_ms,median_split_ms,median_GMP_ms,median_FLINT_ms,median_num_ms,paired_P50_over_P51,paired_split_over_P51,paired_GMP_over_P51,paired_FLINT_over_P51,wins_over_P50,wins_over_split,wins_over_GMP,wins_over_FLINT
+6,1000000,12,46.253,42.129,37.908,33.977,34.577,247.472,1.079,0.948,0.878,0.81,10,4,2,2
+9,1000000,12,40.934,37.273,43.489,32.908,33.049,247.184,1.092,1.118,0.861,0.878,8,8,1,0

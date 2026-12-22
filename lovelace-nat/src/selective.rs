@@ -109,6 +109,10 @@ fn residual(spectra: &ntt::DivisorSpectra, d: &Nat, value: &Nat, q: &Nat) -> Opt
         return None;
     }
     let (product, k) = spectra.product(q.limbs(), d.limbs())?;
+    folded_difference(value, product, k)
+}
+
+fn folded_difference(value: &Nat, product: Vec<u64>, k: usize) -> Option<Nat> {
     let p = Nat::from_limbs(product);
     let n = Nat::from_limbs(ntt::fold_limbs(value.limbs(), k));
     if n >= p {
