@@ -160,3 +160,5 @@ done
 The symmetric competitive ratio belongs to the classical theory of [metrical task systems](https://www.cs.huji.ac.il/~nati/PAPERS/bls_online.pdf). The graph question is related to [distance matrix realizability](https://ntrl.ntis.gov/NTRL/dashboard/searchResults/titleDetail/AD614559.xhtml). The fixed vertices and positive directed prices above specify the optimization problem being proved here.
 
 The open mathematical problem for the engine is to derive similarly sharp arithmetic distances for arbitrary degree under a realistic primitive set. In particular, a single addition can have very different costs at different widths. Treating width or retained auxiliary information as part of the state may change both the graph and the competitive analysis.
+
+[Phase 32 investigates the minimum conversion cost for arbitrary degree.](triangle.md)
