@@ -4,7 +4,7 @@ use std::ops::Range;
 
 /// A fixed positive divisor and a reciprocal reusable up to a limb budget.
 /// Larger dividends fall back to ordinary division without loss of precision.
-/// The first eligible wide division caches six reciprocal transforms for reuse
+/// The first eligible wide division caches six or nine reciprocal transforms for reuse
 /// until this plan is dropped. Cyclic recovery also caches three divisor
 /// spectra per eligible transform length, under 6 MiB of additional words
 /// across all lengths. The caches are shared across concurrent calls.

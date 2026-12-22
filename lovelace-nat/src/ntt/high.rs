@@ -12,9 +12,9 @@ const SPLIT_POINTS: usize = 1 << 15;
 
 /// Owned only by a single prepared divisor, whose reciprocal and shift are immutable.
 #[derive(Default)]
-pub(crate) struct HighProduct(OnceLock<Box<[Pair; 3]>>);
+pub(crate) struct HighProduct(OnceLock<Box<[Pair; 3]>>, super::blocks::Cache);
 
-fn three<T: Send>(points: usize, f: impl Fn(usize, u64) -> T + Sync) -> [T; 3] {
+pub(super) fn three<T: Send>(points: usize, f: impl Fn(usize, u64) -> T + Sync) -> [T; 3] {
     if points >= PARALLEL_NTT_LENGTH && crate::thread_budget() > 1 {
         std::thread::scope(|s| {
             let first = s.spawn(|| f(0, P1));
@@ -105,6 +105,11 @@ impl HighProduct {
             || 2 * (x.len() + v.len()) - 3 <= points
         {
             return None;
+        }
+        if let Some(plan) =
+            super::blocks::plan(width, points, crate::thread_budget()).filter(|_| !combined)
+        {
+            return Some(self.1.apply(plan, x, v));
         }
         let fixed = self.0.get_or_init(|| {
             let digits = to_digits(v);

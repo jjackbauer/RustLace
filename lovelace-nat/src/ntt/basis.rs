@@ -1,5 +1,5 @@
-//! Adaptive radices for ordinary products only. Cyclic and high products
-//! use fixed digit offsets and must retain their original grid.
+//! Ordinary product planning and shared digit conversion. Block high
+//! products supply their own alignment. Cyclic grids stay fixed.
 use super::{
     CRT_RANGE, P1, P2, P3, PARALLEL_NTT_LENGTH, add_mod, convolve_mod, crt_constants,
     crt_reconstruct, mul_mod,
@@ -33,7 +33,7 @@ fn choose(a: usize, b: usize) -> Option<(usize, usize, bool)> {
         .or_else(|| width(a, b, n, PAIR).map(|w| (n, w, false)))
 }
 
-fn split(a: &[u64], w: usize) -> Vec<u64> {
+pub(super) fn split(a: &[u64], w: usize) -> Vec<u64> {
     let mut digits = Vec::with_capacity((64 * a.len()).div_ceil(w));
     let (mut buf, mut bits) = (0u128, 0);
     for &x in a {
@@ -54,7 +54,7 @@ fn split(a: &[u64], w: usize) -> Vec<u64> {
     digits
 }
 
-fn pack(len: usize, w: usize, coefficient: impl Fn(usize) -> u128) -> Vec<u64> {
+pub(super) fn pack(len: usize, w: usize, coefficient: impl Fn(usize) -> u128) -> Vec<u64> {
     let mut out = Vec::with_capacity((len * w).div_ceil(64) + 1);
     let (mut buf, mut bits, mut carry) = (0u128, 0, 0u128);
     let mut i = 0;

@@ -7,6 +7,7 @@
 
 use std::sync::OnceLock;
 mod basis;
+mod blocks;
 mod carry;
 pub(crate) mod high;
 
