@@ -5,12 +5,15 @@ use std::ops::Range;
 /// A fixed positive divisor and a reciprocal reusable up to a limb budget.
 /// Larger dividends fall back to ordinary division without loss of precision.
 /// The first eligible wide division caches six reciprocal transforms for reuse
-/// until this plan is dropped. The cache is shared across concurrent calls.
+/// until this plan is dropped. Cyclic recovery also caches three divisor
+/// spectra per eligible transform length, under 6 MiB of additional words
+/// across all lengths. The caches are shared across concurrent calls.
 pub struct PreparedDivisor {
     divisor: Nat,
     width: usize,
     reciprocal: Option<Nat>,
     high: ntt::high::HighProduct,
+    spectra: ntt::DivisorSpectra,
 }
 
 impl PreparedDivisor {
@@ -34,6 +37,7 @@ impl PreparedDivisor {
             width,
             reciprocal,
             high: Default::default(),
+            spectra: Default::default(),
         })
     }
 
@@ -64,7 +68,7 @@ impl PreparedDivisor {
                             full.limbs().get(width..).unwrap_or_default().to_vec()
                         }),
                 );
-                let mut r = cyclic_residual(value, &q, &self.divisor).unwrap_or_else(|| {
+                let mut r = self.cyclic_residual(value, &q).unwrap_or_else(|| {
                     value
                         .sub(&product(&q, &self.divisor))
                         .expect("lower reciprocal")
@@ -82,25 +86,26 @@ impl PreparedDivisor {
         }
         value.div_rem(&self.divisor).expect("positive divisor")
     }
-}
 
-// Phase 34: for this lower estimate, 0 <= value - q*d < 3d.
-// The cyclic modulus exceeds that bound, so the modular difference
-// is already the full residual before the two existing corrections.
-fn cyclic_residual(value: &Nat, q: &Nat, d: &Nat) -> Option<Nat> {
-    if q.limb_count().min(d.limb_count()) < crate::ntt_threshold()
-        || q.limb_count().max(d.limb_count()) <= 256
-    {
-        return None;
-    }
-    let (product, k) = ntt::cyclic_product(q.limbs(), d.limbs())?;
-    let p = Nat::from_limbs(product);
-    let n = Nat::from_limbs(ntt::fold_limbs(value.limbs(), k));
-    if n >= p {
-        n.sub(&p)
-    } else {
-        let modulus = Nat::from_limbs(vec![u64::MAX; k]);
-        modulus.sub(&p.sub(&n)?)
+    // Phase 34: for this lower estimate, 0 <= value - q*d < 3d.
+    // The cyclic modulus exceeds that bound, so the modular difference
+    // is already the full residual before the two existing corrections.
+    fn cyclic_residual(&self, value: &Nat, q: &Nat) -> Option<Nat> {
+        let d = &self.divisor;
+        if q.limb_count().min(d.limb_count()) < crate::ntt_threshold()
+            || q.limb_count().max(d.limb_count()) <= 256
+        {
+            return None;
+        }
+        let (product, k) = self.spectra.product(q.limbs(), d.limbs())?;
+        let p = Nat::from_limbs(product);
+        let n = Nat::from_limbs(ntt::fold_limbs(value.limbs(), k));
+        if n >= p {
+            n.sub(&p)
+        } else {
+            let modulus = Nat::from_limbs(vec![u64::MAX; k]);
+            modulus.sub(&p.sub(&n)?)
+        }
     }
 }
 
@@ -353,6 +358,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn repeated_division_switches_transform_lengths_and_fallback() {
+        let d = Nat::from_limbs(vec![u64::MAX - 18; 1500]);
+        let plan = PreparedDivisor::new(&d, 4600).unwrap();
+        let r = d.sub(&Nat::from_u64(1)).unwrap();
+        // k=2048, k=4096, no shortening, and both lengths again.
+        for size in [1500, 3000, 2100, 1499, 2999] {
+            let q = Nat::from_limbs(vec![u64::MAX - 29; size]);
+            let n = q.mul(&d).add(&r);
+            assert_eq!(plan.div_rem(&n), (q, r.clone()));
+        }
+    }
+
+    #[test]
     fn high_product_shared_plan_matches_knuth_and_handles_fallbacks() {
         let mut state = 0x9bdf_ad45_3521_22e1u64;
         let mut make = |n| {
@@ -407,7 +425,7 @@ mod tests {
         let estimate = Nat::from_limbs(high.limbs()[1026..].to_vec());
         assert_eq!(estimate.add_small(2), q);
         if crate::ntt_threshold() <= 1025 {
-            assert_eq!(cyclic_residual(&n, &estimate, &d), Some(d.add(&d)));
+            assert_eq!(plan.cyclic_residual(&n, &estimate), Some(d.add(&d)));
         }
         assert_eq!(plan.div_rem(&n), (q.clone(), Nat::zero()));
         for value in [
@@ -431,7 +449,9 @@ mod tests {
         assert!(!r.is_zero());
         if crate::ntt_threshold() <= 1025 {
             assert_eq!(
-                cyclic_residual(&twice.add_small(1), &q, &d),
+                PreparedDivisor::new(&d, 2049)
+                    .unwrap()
+                    .cyclic_residual(&twice.add_small(1), &q),
                 Some(r.add_small(1))
             );
         }

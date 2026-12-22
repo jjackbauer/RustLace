@@ -8,6 +8,7 @@ the units place and a negative position counts right. A window always proceeds t
 [Phase 35 measurements](cyclic-division.md) cover cyclic remainder recovery for wide prepared divisors.
 
 [Phase 36](high-product.md) bounds the omitted low product and measures the cost of caching reciprocal transforms.
+[Phase 37](divisor-reuse.md) measures reuse of the divisor transforms in cyclic remainder recovery.
 
 ## Which path to use
 

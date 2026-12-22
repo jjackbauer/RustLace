@@ -164,27 +164,60 @@ fn mul_digits(a: &[u32], b: &[u32]) -> Vec<u64> {
         return Vec::new();
     }
     let convolution_len = a.len() + b.len() - 1;
-    convolve(a, b, convolution_len.next_power_of_two(), convolution_len)
+    convolve(
+        a,
+        b,
+        convolution_len.next_power_of_two(),
+        convolution_len,
+        None,
+    )
 }
 
-/// Product modulo B^k - 1, B = 2^64. Keep one spare divisor limb
-/// so a prepared division residual below 3d is represented uniquely.
-/// Decline unless this actually shortens the ordinary transform.
-pub(crate) fn cyclic_product(q: &[u64], d: &[u64]) -> Option<(Vec<u64>, usize)> {
-    if q.is_empty() || d.is_empty() || !fits_transform(q.len(), d.len(), MAX_TRANSFORM_LOG2) {
-        return None;
+type PrimeSlots = [OnceLock<Vec<u64>>; 3];
+// k is at most MAX_NTT_LIMBS. A divisor of that full width would
+// double k, but in that case the shorter-transform test always fails.
+const LENGTHS: usize = MAX_NTT_LIMBS.ilog2() as usize + 2;
+
+/// One table per immutable prepared divisor. Index first by log2(points),
+/// then by prime. No table or spectra are allocated on fallback paths.
+#[derive(Default)]
+pub(crate) struct DivisorSpectra(OnceLock<Box<[PrimeSlots; LENGTHS]>>);
+
+#[cfg(test)]
+fn cyclic_product(q: &[u64], d: &[u64]) -> Option<(Vec<u64>, usize)> {
+    DivisorSpectra::default().product(q, d)
+}
+
+impl DivisorSpectra {
+    /// Product modulo B^k - 1, B = 2^64. Keep one spare divisor limb
+    /// so a prepared division residual below 3d is represented uniquely.
+    /// Decline unless this actually shortens the ordinary transform.
+    pub(crate) fn product(&self, q: &[u64], d: &[u64]) -> Option<(Vec<u64>, usize)> {
+        if q.is_empty() || d.is_empty() || !fits_transform(q.len(), d.len(), MAX_TRANSFORM_LOG2) {
+            return None;
+        }
+        let k = q.len().max(d.len() + 1).next_power_of_two();
+        let points = 2 * k;
+        // Each coefficient has at most min(len(a), len(b)) digit products:
+        // fixing either input index determines the other modulo points.
+        // fits_transform checked that bound against the three-prime CRT range.
+        let digit_count = |x: &[u64]| 2 * x.len() - usize::from(x[x.len() - 1] <= DIGIT_MASK);
+        if digit_count(q) + digit_count(d) - 1 <= points {
+            return None;
+        }
+        let table = self
+            .0
+            .get_or_init(|| Box::new(std::array::from_fn(|_| PrimeSlots::default())));
+        let slots = &table[points.ilog2() as usize];
+        // OnceLock entries only transition from empty to filled.
+        let digits = if slots.iter().all(|s| s.get().is_some()) {
+            Vec::new()
+        } else {
+            to_digits(d)
+        };
+        let packed = convolve(&to_digits(q), &digits, points, points, Some(slots));
+        Some((fold_limbs(&packed, k), k))
     }
-    let k = q.len().max(d.len() + 1).next_power_of_two();
-    let points = 2 * k;
-    // Each coefficient has at most min(len(a), len(b)) digit products:
-    // fixing either input index determines the other modulo points.
-    // fits_transform checked that bound against the three-prime CRT range.
-    let digit_count = |x: &[u64]| 2 * x.len() - usize::from(x[x.len() - 1] <= DIGIT_MASK);
-    if digit_count(q) + digit_count(d) - 1 <= points {
-        return None;
-    }
-    let packed = convolve(&to_digits(q), &to_digits(d), points, points);
-    Some((fold_limbs(&packed, k), k))
 }
 
 /// End-around carry, including a possible second wrap. The all-ones
@@ -209,15 +242,22 @@ pub(crate) fn fold_limbs(value: &[u64], k: usize) -> Vec<u64> {
 
 // A short transform aliases terms separated by transform_len positions.
 // Only the cyclic caller requests that wrap.
-fn convolve(a: &[u32], b: &[u32], transform_len: usize, convolution_len: usize) -> Vec<u64> {
+fn convolve(
+    a: &[u32],
+    b: &[u32],
+    transform_len: usize,
+    convolution_len: usize,
+    slots: Option<&PrimeSlots>,
+) -> Vec<u64> {
     // The three moduli are independent, so their transforms run concurrently when the
     // transform is large enough to pay for the threads.
     let parallel = transform_len >= PARALLEL_NTT_LENGTH && crate::thread_budget() > 1;
     let (residues_p1, residues_p2, residues_p3) = if parallel {
         std::thread::scope(|scope| {
-            let first = scope.spawn(|| convolve_mod(a, b, transform_len, P1));
-            let second = scope.spawn(|| convolve_mod(a, b, transform_len, P2));
-            let third = convolve_mod(a, b, transform_len, P3);
+            let first = scope.spawn(|| convolve_mod(a, b, transform_len, P1, slots.map(|s| &s[0])));
+            let second =
+                scope.spawn(|| convolve_mod(a, b, transform_len, P2, slots.map(|s| &s[1])));
+            let third = convolve_mod(a, b, transform_len, P3, slots.map(|s| &s[2]));
             (
                 first.join().expect("worker"),
                 second.join().expect("worker"),
@@ -226,9 +266,9 @@ fn convolve(a: &[u32], b: &[u32], transform_len: usize, convolution_len: usize) 
         })
     } else {
         (
-            convolve_mod(a, b, transform_len, P1),
-            convolve_mod(a, b, transform_len, P2),
-            convolve_mod(a, b, transform_len, P3),
+            convolve_mod(a, b, transform_len, P1, slots.map(|s| &s[0])),
+            convolve_mod(a, b, transform_len, P2, slots.map(|s| &s[1])),
+            convolve_mod(a, b, transform_len, P3, slots.map(|s| &s[2])),
         )
     };
     crt_pack(&residues_p1, &residues_p2, &residues_p3, convolution_len)
@@ -244,32 +284,54 @@ const PARALLEL_PAIR_LENGTH: usize = 8192;
 const PARALLEL_BUTTERFLY_MIN: usize = 1 << 20;
 
 /// One prime's contribution: forward transform, pointwise product, inverse transform.
-fn convolve_mod(a: &[u32], b: &[u32], transform_len: usize, prime: u64) -> Vec<u64> {
-    let mut left = vec![0u64; transform_len];
-    let mut right = vec![0u64; transform_len];
-    for (slot, &digit) in left.iter_mut().zip(a.iter()) {
-        *slot = (digit as u64) % prime;
-    }
-    for (slot, &digit) in right.iter_mut().zip(b.iter()) {
-        *slot = (digit as u64) % prime;
-    }
-    // The two forward transforms are independent; run them on separate workers when the
-    // transform is big enough for the hand-off to pay for itself.
-    if transform_len >= PARALLEL_PAIR_LENGTH && crate::thread_budget() > 1 {
-        std::thread::scope(|scope| {
-            let handle = scope.spawn(|| ntt(&mut left, prime, false));
-            ntt(&mut right, prime, false);
-            handle.join().expect("worker");
-        });
+fn convolve_mod(
+    a: &[u32],
+    b: &[u32],
+    transform_len: usize,
+    prime: u64,
+    slot: Option<&OnceLock<Vec<u64>>>,
+) -> Vec<u64> {
+    let forward = |digits: &[u32]| {
+        debug_assert!(!digits.is_empty());
+        let mut v = vec![0; transform_len];
+        for (word, &digit) in v.iter_mut().zip(digits) {
+            *word = u64::from(digit) % prime;
+        }
+        ntt(&mut v, prime, false);
+        v
+    };
+    // The first call may transform both operands in parallel. A hit
+    // needs only the changing operand and never clones the saved vector.
+    let mut left = if let Some(saved) = slot.and_then(OnceLock::get) {
+        let mut x = forward(a);
+        pointwise(&mut x, saved, prime);
+        x
     } else {
-        ntt(&mut left, prime, false);
-        ntt(&mut right, prime, false);
-    }
-    for (x, y) in left.iter_mut().zip(right.iter()) {
-        *x = mul_mod(*x, *y, prime);
-    }
+        let right = || match slot {
+            Some(s) => std::borrow::Cow::Borrowed(s.get_or_init(|| forward(b)).as_slice()),
+            None => std::borrow::Cow::Owned(forward(b)),
+        };
+        let (mut x, y) = if transform_len >= PARALLEL_PAIR_LENGTH && crate::thread_budget() > 1 {
+            std::thread::scope(|scope| {
+                let handle = scope.spawn(|| forward(a));
+                let y = right();
+                (handle.join().expect("worker"), y)
+            })
+        } else {
+            (forward(a), right())
+        };
+        pointwise(&mut x, &y, prime);
+        x
+    };
     ntt(&mut left, prime, true);
     left
+}
+
+fn pointwise(a: &mut [u64], b: &[u64], prime: u64) {
+    debug_assert_eq!(a.len(), b.len());
+    for (x, &y) in a.iter_mut().zip(b) {
+        *x = mul_mod(*x, y, prime);
+    }
 }
 
 /// In-place iterative radix-2 number-theoretic transform.
@@ -457,6 +519,42 @@ fn sub_mod(x: u64, y: u64, prime: u64) -> u64 {
 mod tests {
     use super::*;
     use crate::Nat;
+
+    #[test]
+    fn divisor_spectra_share_hits_and_separate_lengths() {
+        let cache = DivisorSpectra::default();
+        let d = vec![u64::MAX; 13];
+        assert!(cache.product(&[1], &d).is_none());
+        assert!(cache.0.get().is_none());
+        let check = |n: usize| {
+            let q = vec![u64::MAX - 5; n];
+            let (got, k) = cache.product(&q, &d).unwrap();
+            let expected = Nat::from_limbs(schoolbook(&q, &d))
+                .div_rem_knuth(&Nat::from_limbs(vec![u64::MAX; k]))
+                .unwrap()
+                .1;
+            assert_eq!(got, expected.to_limbs());
+        };
+        std::thread::scope(|s| {
+            for n in [12, 24, 14, 29, 13, 23] {
+                s.spawn(move || check(n));
+            }
+        });
+        let table = cache.0.get().unwrap();
+        let pointers = || table[5].each_ref().map(|slot| slot.get().unwrap().as_ptr());
+        let first = pointers();
+        check(15);
+        check(26);
+        assert_eq!(first, pointers());
+        for (index, slots) in table.iter().enumerate() {
+            for slot in slots {
+                assert_eq!(
+                    slot.get().map(Vec::len),
+                    matches!(index, 5 | 6).then_some(1 << index)
+                );
+            }
+        }
+    }
 
     #[test]
     fn cyclic_carry_and_zero_are_canonical() {
