@@ -5,6 +5,7 @@
 //! floating point value is formed anywhere, so the product is exact for every input.
 
 use std::sync::OnceLock;
+pub(crate) mod high;
 
 /// First transform prime; 3 is a primitive root and p1 - 1 = 119 * 2^23.
 const P1: u64 = 998_244_353;

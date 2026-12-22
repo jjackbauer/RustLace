@@ -4,10 +4,13 @@ use std::ops::Range;
 
 /// A fixed positive divisor and a reciprocal reusable up to a limb budget.
 /// Larger dividends fall back to ordinary division without loss of precision.
+/// The first eligible wide division caches six reciprocal transforms for reuse
+/// until this plan is dropped. The cache is shared across concurrent calls.
 pub struct PreparedDivisor {
     divisor: Nat,
     width: usize,
     reciprocal: Option<Nat>,
+    high: ntt::high::HighProduct,
 }
 
 impl PreparedDivisor {
@@ -30,6 +33,7 @@ impl PreparedDivisor {
             divisor: divisor.clone(),
             width,
             reciprocal,
+            high: Default::default(),
         })
     }
 
@@ -51,12 +55,14 @@ impl PreparedDivisor {
                         x.mul(y)
                     }
                 };
-                let high = product(&top, inv);
+                let width = self.width - skip;
                 let mut q = Nat::from_limbs(
-                    high.limbs()
-                        .get(self.width - skip..)
-                        .unwrap_or_default()
-                        .to_vec(),
+                    self.high
+                        .estimate(top.limbs(), inv.limbs(), width, self.divisor.limbs()[skip])
+                        .unwrap_or_else(|| {
+                            let full = product(&top, inv);
+                            full.limbs().get(width..).unwrap_or_default().to_vec()
+                        }),
                 );
                 let mut r = cyclic_residual(value, &q, &self.divisor).unwrap_or_else(|| {
                     value
@@ -345,6 +351,41 @@ impl QuotientDigitPlan {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn high_product_shared_plan_matches_knuth_and_handles_fallbacks() {
+        let mut state = 0x9bdf_ad45_3521_22e1u64;
+        let mut make = |n| {
+            (0..n)
+                .map(|_| {
+                    state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+                    state
+                })
+                .collect::<Vec<_>>()
+        };
+        for lead in [1, 2, u64::MAX] {
+            let mut limbs = make(1030);
+            limbs[1029] = lead;
+            let d = Nat::from_limbs(limbs);
+            let plan = PreparedDivisor::new(&d, 2060).unwrap();
+            let values = [2060, 2059, 2040, 2061].map(|w| Nat::from_limbs(make(w)));
+            std::thread::scope(|scope| {
+                for n in &values {
+                    let (p, d) = (&plan, &d);
+                    scope.spawn(move || assert_eq!(p.div_rem(n), n.div_rem_knuth(d).unwrap()));
+                }
+            });
+            let q = Nat::from_limbs(make(1030));
+            let exact = q.mul(&d);
+            for n in [
+                exact.add_small(1),
+                exact.sub(&Nat::from_u64(1)).unwrap(),
+                exact,
+            ] {
+                assert_eq!(plan.div_rem(&n), n.div_rem_knuth(&d).unwrap());
+            }
+        }
+    }
 
     #[test]
     fn cyclic_prepared_division_needs_both_corrections() {

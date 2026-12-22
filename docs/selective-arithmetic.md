@@ -7,6 +7,8 @@ the units place and a negative position counts right. A window always proceeds t
 
 [Phase 35 measurements](cyclic-division.md) cover cyclic remainder recovery for wide prepared divisors.
 
+[Phase 36](high-product.md) bounds the omitted low product and measures the cost of caching reciprocal transforms.
+
 ## Which path to use
 
 | Request | Implementation | Cost to consider |
@@ -25,7 +27,9 @@ The digit iterator pads terminating decimals with zeros. Take a finite number of
 
 The reciprocal is the integer part of B^w / D with B = 2^64. For an input below B^w,
 rounding down costs less than one quotient unit. Ignoring the lowest m − 1 input limbs
-for an m-limb divisor costs less than one more. The estimate is low by at most two.
+for an m-limb divisor costs less than one more. For wide operands with a leading divisor limb of at least two, the high-product path
+discards a low block product worth less than half a unit. In that case the discarded input
+limbs also cost less than half a unit. Both paths underestimate by at most two.
 The remainder recovers the lost units. Inputs above the prepared width and single-limb
 divisors use the existing divider.
 
