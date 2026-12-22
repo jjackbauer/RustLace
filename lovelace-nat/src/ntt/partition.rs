@@ -63,9 +63,9 @@ fn transform<const P: u64>(values: &mut [u64], inverse: bool, count: usize) {
     }
     // Restore canonical residues before exposing spectra or CRT inputs.
     if inverse {
-        let scale = pow_mod(n as u64, P - 2, P);
+        let scale = factor::<P>(pow_mod(n as u64, P - 2, P));
         for v in values {
-            *v = (*v * scale) % P;
+            *v = residue::<P>(*v, scale);
         }
     } else {
         for v in values {
@@ -79,9 +79,23 @@ fn transform<const P: u64>(values: &mut [u64], inverse: bool, count: usize) {
 const WINDOW: u32 = 17;
 const TABLE_LOG: usize = 18;
 
-fn powers<const P: u64>(len: usize, inverse: bool) -> std::borrow::Cow<'static, [u32]> {
+// Reciprocal.lean: c = ceil(2^64 * w / P) makes the quotient exact
+// for x < 18P. Its low product word encodes the remainder.
+#[inline]
+fn factor<const P: u64>(w: u64) -> u64 {
+    debug_assert!(w < P);
+    (u128::from(w) << 64).div_ceil(u128::from(P)) as u64
+}
+
+#[inline]
+fn residue<const P: u64>(x: u64, c: u64) -> u64 {
+    debug_assert!(x < 18 * P);
+    ((u128::from(x.wrapping_mul(c)) * u128::from(P)) >> 64) as u64
+}
+
+fn powers<const P: u64>(len: usize, inverse: bool) -> std::borrow::Cow<'static, [u64]> {
     use std::{borrow::Cow, sync::OnceLock};
-    type Row = [OnceLock<Vec<u32>>; TABLE_LOG];
+    type Row = [OnceLock<Vec<u64>>; TABLE_LOG];
     static TABLE: [Row; 6] = [const { [const { OnceLock::new() }; TABLE_LOG] }; 6];
     let build = || {
         let mut root = pow_mod(ROOT, (P - 1) / len as u64, P);
@@ -91,7 +105,7 @@ fn powers<const P: u64>(len: usize, inverse: bool) -> std::borrow::Cow<'static, 
         let mut t = 1;
         (0..len / 2)
             .map(|_| {
-                let value = t as u32;
+                let value = factor::<P>(t);
                 t = mul_mod(t, root, P);
                 value
             })
@@ -124,7 +138,7 @@ fn stages<const P: u64>(values: &mut [u64], mut len: usize, inverse: bool) {
             let (low, high) = block.split_at_mut(len / 2);
             for ((a, b), &twist) in low.iter_mut().zip(high).zip(twists.iter()) {
                 let even = *a;
-                let odd = (*b * u64::from(twist)) % P;
+                let odd = residue::<P>(*b, twist);
                 *a = even + odd;
                 *b = even + P - odd;
             }
@@ -137,6 +151,43 @@ fn stages<const P: u64>(values: &mut [u64], mut len: usize, inverse: bool) {
 mod tests {
     use super::*;
     use crate::{Nat, PreparedDivisor};
+
+    fn check_factor<const P: u64>() {
+        let verify = |x: u64, w: u64| {
+            let c = factor::<P>(w);
+            let product = u128::from(x) * u128::from(w);
+            assert_eq!(residue::<P>(x, c), (product % u128::from(P)) as u64);
+            assert_eq!(
+                (u128::from(x) * u128::from(c)) >> 64,
+                product / u128::from(P)
+            );
+        };
+        for w in [0, 1, P / 2, P - 2, P - 1] {
+            for k in 0..18 {
+                for r in [0, 1, P / 2, P - 1] {
+                    verify(k * P + r, w);
+                }
+            }
+        }
+        let mut x = 0xd217_ab13_48fe_b53cu64;
+        for _ in 0..20_000 {
+            x = x.wrapping_mul(6364136223846793005).wrapping_add(1);
+            verify(x % (18 * P), x.rotate_left(27) % P);
+        }
+    }
+
+    #[test]
+    fn exact_reciprocals_cover_lazy_inputs() {
+        check_factor::<P1>();
+        check_factor::<P2>();
+        check_factor::<P3>();
+        // The next interval is unsafe even with wrapping multiplication.
+        let x = 19 * P2 - 1;
+        let w = 447_316_785;
+        let low = x.wrapping_mul(factor::<P2>(w));
+        let result = (u128::from(low) * u128::from(P2)) >> 64;
+        assert_eq!(result, (u128::from(x) * u128::from(w)) % u128::from(P2) + 1);
+    }
 
     #[test]
     fn interval_limit_and_global_checkpoint() {
@@ -191,7 +242,7 @@ mod tests {
                     let r = pow_mod(ROOT, (P3 - 1) / n as u64, P3);
                     let base = if inverse { pow_mod(r, P3 - 2, P3) } else { r };
                     for j in [0, 1, 37, n / 2 - 1] {
-                        assert_eq!(u64::from(row[j]), pow_mod(base, j as u64, P3));
+                        assert_eq!(residue::<P3>(1, row[j]), pow_mod(base, j as u64, P3));
                     }
                 });
             }

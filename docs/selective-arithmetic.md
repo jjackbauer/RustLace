@@ -13,6 +13,7 @@ the units place and a negative position counts right. A window always proceeds t
 [Phase 39](carry-blocks.md) proves and measures parallel carry transfer during CRT packing.
 [Phase 40](partitions.md) partitions each transform by residue class before the final merge.
 [Phase 41](lazy-butterfly.md) bounds unreduced butterfly values and measures shared root-power tables.
+[Phase 42](reciprocal.md) proves when precomputed multipliers give exact remainders without correction.
 
 ## Which path to use
 

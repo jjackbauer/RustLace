@@ -1,0 +1,2 @@
+digits,p41_ns,p42_ns,gmp_ns,flint_ns,num_ns,ratio,first41_ns,first42_ns,setup41_ns,setup42_ns,wins_1_to_6_excluding_setup,wins_1_to_6_including_setup
+1000000,61054548,46934046,35519954,34494726,267780342,1.301,99619755,76912687,430984079,331036295,4/5/5/5/5/5,5/5/5/5/5/5
