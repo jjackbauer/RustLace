@@ -99,6 +99,8 @@ The next target was multiplication. Repair by division introduces a question tha
 > **[Figure 1](#15-speedup-by-optimization-phase) · Controlled rerun**
 > The sparse sum improved, but the two 64-factor products still took 0.9% longer on Steady and 2.4% longer on Drift than in Phase 11. The first step up in the graph comes one phase later, when the evaluator can repair a product directly.
 
+![Median microseconds per named call for phases 11 through 12. Steady 52.16, 52.61. Drift 87.24, 89.36.](phase-11-12.png)
+
 ---
 
 ## 5. A zero changes the information problem
@@ -129,6 +131,8 @@ For example, (0, 2, 6) and (0, 3, 4) agree under every single write. Set the fir
 
 > **[Figure 1](#15-speedup-by-optimization-phase) · Controlled rerun**
 > From Phase 12 to 13, median time fell by 72% on Steady and 81% on Drift. Both streams changed one factor per call and neither supplied a zero. The gain shows the value of product repair on nonzero inputs. The zero cases matter for correctness even though these timings never exercise them.
+
+![Median microseconds per named call for phases 12 through 13. Steady 52.61, 14.81. Drift 89.36, 17.01.](phase-12-13.png)
 
 ---
 
@@ -185,6 +189,8 @@ The request for Phase 15 asked for a proof of when adaptive grouping and cofacto
 > **[Figure 1](#15-speedup-by-optimization-phase) · Controlled rerun**
 > From Phase 13 to 14, Steady saved 0.83 µs per call and Drift saved 1.07 µs. Drift moves the write every time, so a repeated position cannot explain both gains. The timing alone cannot tell us how much credit to give the cofactor cache.
 
+![Median microseconds per named call for phases 13 through 14. Steady 14.81, 13.98. Drift 17.01, 15.94.](phase-13-14.png)
+
 ---
 
 ## 8. Phase 15. Which past work is still valid?
@@ -237,6 +243,8 @@ On drift, R is zero. The inequality cannot certify a gain. The theorem limits ex
 
 > **[Figure 1](#15-speedup-by-optimization-phase) · Controlled rerun**
 > Across Phases 14 to 16, median time fell 4.0% on Steady and 1.4% on Drift. The last step alone saved 304 ns on Steady but cost 24 ns on Drift. A cumulative gain can hide a small reversal when the changing position moves.
+
+![Median microseconds per named call for phases 14 through 16. Steady 13.98, 13.73, 13.42. Drift 15.94, 15.70, 15.72.](phase-14-16.png)
 
 ---
 
@@ -333,6 +341,8 @@ The steady result made sense under the maintenance model. Drift posed a differen
 > **[Figure 1](#15-speedup-by-optimization-phase) · Controlled rerun**
 > Unlike Table 5, the rerun favors Phase 18 over 17 on both streams. Phase 17 took 8.0% longer on Steady and 9.2% longer on Drift than Phase 16. Phase 18 recovered most of that loss, leaving both within 1.1% of Phase 16. The choice of baseline changes the interpretation from progress to recovery.
 
+![Median microseconds per named call for phases 16 through 18. Steady 13.42, 14.50, 13.56. Drift 15.72, 17.17, 15.77.](phase-16-18.png)
+
 ---
 
 ## 13. Phase 19. Finding the quadratic cost
@@ -394,6 +404,8 @@ Across the original 60 cases, median ratios were 1.147 and 1.019. The short API 
 
 > **[Figure 1](#15-speedup-by-optimization-phase) · Controlled rerun**
 > Phase 19 saved almost the same time per named call on Steady (11.56 µs) and Drift (11.73 µs). Drift still took about twice as long afterward, which explains its smaller speedup. The similar savings fit the hypothesis of a shared input cost. They do not isolate the time spent binding names.
+
+![Median microseconds per named call for phases 18 through 19. Steady 13.56, 2.00. Drift 15.77, 4.04.](phase-18-19.png)
 
 ---
 
