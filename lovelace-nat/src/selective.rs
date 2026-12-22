@@ -3,6 +3,7 @@ use crate::{Nat, ntt};
 use std::ops::Range;
 
 mod lift;
+pub(crate) mod project;
 pub(crate) mod split;
 
 /// A fixed positive divisor and a reciprocal reusable up to a limb budget.

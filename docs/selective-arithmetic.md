@@ -21,6 +21,7 @@ the units place and a negative position counts right. A window always proceeds t
 [Phase 47](block-fusion.md) aligns multiple reciprocal products on one transform grid.
 [Phase 48](reciprocal-lift.md) constructs exact reciprocals from rounded prefixes and certifies the last correction.
 [Phase 49](split-division.md) uses a half-precision reciprocal across two blocks for one-off division.
+[Phase 50](projected-division.md) projects the lower block before resolving the upper remainder. Enable with `LOVELACE_PROJECT_QUOTIENT=1` for experiments.
 
 ## Which path to use
 

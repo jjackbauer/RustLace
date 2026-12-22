@@ -596,11 +596,15 @@ impl Nat {
         // Short quotients need only a few long-division steps.
         let width = divisor.limbs().len();
         let p = self.limb_count().saturating_sub(width);
-        if (4096..=ntt::MAX_NTT_LIMBS).contains(&width)
-            && (width / 2..=width + 1).contains(&p)
-            && let Some(result) = selective::split::divide(self, divisor)
-        {
-            return Some(result);
+        if (4096..=ntt::MAX_NTT_LIMBS).contains(&width) && (width / 2..=width + 1).contains(&p) {
+            let result = if selective::project::enabled() {
+                selective::project::divide(self, divisor)
+            } else {
+                selective::split::divide(self, divisor)
+            };
+            if result.is_some() {
+                return result;
+            }
         }
         if width >= BZ_THRESHOLD && p >= width / 4 {
             if let Some((q, r)) = bz::div_rem_bz(self.limbs(), divisor.limbs()) {
