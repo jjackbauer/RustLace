@@ -416,11 +416,6 @@ fn add_mod(x: u64, y: u64, prime: u64) -> u64 {
     if sum >= prime { sum - prime } else { sum }
 }
 
-/// (x - y) mod prime.
-fn sub_mod(x: u64, y: u64, prime: u64) -> u64 {
-    if x >= y { x - y } else { x + prime - y }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -12,6 +12,7 @@ the units place and a negative position counts right. A window always proceeds t
 [Phase 38](parallel-high.md) splits the prepared high product across two workers per prime.
 [Phase 39](carry-blocks.md) proves and measures parallel carry transfer during CRT packing.
 [Phase 40](partitions.md) partitions each transform by residue class before the final merge.
+[Phase 41](lazy-butterfly.md) bounds unreduced butterfly values and measures shared root-power tables.
 
 ## Which path to use
 

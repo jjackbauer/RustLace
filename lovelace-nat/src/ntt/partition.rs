@@ -1,5 +1,5 @@
 //! Independent residue classes after bit reversal. See Partitions.lean.
-use super::{P1, P2, P3, ROOT, add_mod, mul_mod, pow_mod, sub_mod};
+use super::{P1, P2, P3, ROOT, mul_mod, pow_mod};
 
 // Quarter-stage time is modeled as n units. Each helper adds a launch,
 // join and scheduling charge in the same units.
@@ -61,29 +61,72 @@ fn transform<const P: u64>(values: &mut [u64], inverse: bool, count: usize) {
         });
         stages::<P>(values, 2 * width, inverse);
     }
+    // Restore canonical residues before exposing spectra or CRT inputs.
     if inverse {
         let scale = pow_mod(n as u64, P - 2, P);
         for v in values {
-            *v = mul_mod(*v, scale, P);
+            *v = (*v * scale) % P;
+        }
+    } else {
+        for v in values {
+            *v %= P;
         }
     }
 }
 
-fn stages<const P: u64>(values: &mut [u64], mut len: usize, inverse: bool) {
-    while len <= values.len() {
+// See LazyButterfly.lean. After d stages the representative is below
+// (d+1)P. A canonical twist times any value below 18P fits in u64.
+const WINDOW: u32 = 17;
+const TABLE_LOG: usize = 18;
+
+fn powers<const P: u64>(len: usize, inverse: bool) -> std::borrow::Cow<'static, [u32]> {
+    use std::{borrow::Cow, sync::OnceLock};
+    type Row = [OnceLock<Vec<u32>>; TABLE_LOG];
+    static TABLE: [Row; 6] = [const { [const { OnceLock::new() }; TABLE_LOG] }; 6];
+    let build = || {
         let mut root = pow_mod(ROOT, (P - 1) / len as u64, P);
         if inverse {
             root = pow_mod(root, P - 2, P);
         }
+        let mut t = 1;
+        (0..len / 2)
+            .map(|_| {
+                let value = t as u32;
+                t = mul_mod(t, root, P);
+                value
+            })
+            .collect()
+    };
+    let index = len.ilog2() as usize - 1;
+    if index >= TABLE_LOG {
+        return Cow::Owned(build());
+    }
+    let row = match P {
+        P1 => 0,
+        P2 => 2,
+        P3 => 4,
+        _ => unreachable!(),
+    };
+    Cow::Borrowed(TABLE[row + usize::from(inverse)][index].get_or_init(build))
+}
+
+fn stages<const P: u64>(values: &mut [u64], mut len: usize, inverse: bool) {
+    while len <= values.len() {
+        // Use the global stage width so partition joins never reset the
+        // count. At most 21 stages are supported, so one checkpoint suffices.
+        if len == 1 << (WINDOW + 1) {
+            for v in &mut *values {
+                *v %= P;
+            }
+        }
+        let twists = powers::<P>(len, inverse);
         for block in values.chunks_exact_mut(len) {
             let (low, high) = block.split_at_mut(len / 2);
-            let mut twist = 1;
-            for (a, b) in low.iter_mut().zip(high) {
+            for ((a, b), &twist) in low.iter_mut().zip(high).zip(twists.iter()) {
                 let even = *a;
-                let odd = mul_mod(*b, twist, P);
-                *a = add_mod(even, odd, P);
-                *b = sub_mod(even, odd, P);
-                twist = mul_mod(twist, root, P);
+                let odd = (*b * u64::from(twist)) % P;
+                *a = even + odd;
+                *b = even + P - odd;
             }
         }
         len <<= 1;
@@ -94,6 +137,66 @@ fn stages<const P: u64>(values: &mut [u64], mut len: usize, inverse: bool) {
 mod tests {
     use super::*;
     use crate::{Nat, PreparedDivisor};
+
+    #[test]
+    fn interval_limit_and_global_checkpoint() {
+        let mut a = vec![0; 1 << WINDOW];
+        a[0] = P2 - 1;
+        stages::<P2>(&mut a, 2, false);
+        assert_eq!(a[a.len() - 1], 18 * P2 - 1);
+        assert!(a.iter().all(|&x| x % P2 == P2 - 1));
+        // The next stage starts at a partition boundary. Its reset must
+        // happen before multiplying by an arbitrary root power.
+        a.resize(1 << (WINDOW + 1), 18 * P2 - 1);
+        stages::<P2>(&mut a, 1 << (WINDOW + 1), false);
+        assert!(a.iter().all(|&x| x < 2 * P2));
+
+        // An impulse with no checkpoint would reach 19P-1 on the last
+        // minus path. Even a canonical inverse scale can then overflow.
+        let scale = pow_mod(a.len() as u64, P2 - 2, P2);
+        assert_eq!(scale, 1_004_531_977);
+        assert!((19 * P2 - 1).checked_mul(scale).is_none());
+        a.fill(0);
+        a[0] = P2 - 1;
+        transform::<P2>(&mut a, true, 2);
+        assert!(a.iter().all(|&v| v == P2 - scale));
+    }
+
+    #[test]
+    fn cached_powers_and_owned_fallback_round_trip() {
+        for d in [17, 18, 19] {
+            let n = 1usize << d;
+            let mut v: Vec<_> = (0..n)
+                .map(|i| if i % 3 == 0 { P2 - 1 } else { i as u64 })
+                .collect();
+            let original = v.clone();
+            transform::<P2>(&mut v, false, 4);
+            assert!(v.iter().all(|&x| x < P2));
+            transform::<P2>(&mut v, true, 2);
+            assert_eq!(v, original);
+            assert_eq!(
+                matches!(powers::<P2>(n, false), std::borrow::Cow::Borrowed(_)),
+                d <= TABLE_LOG
+            );
+        }
+    }
+
+    #[test]
+    fn concurrent_roots_match_independent_exponentiation() {
+        std::thread::scope(|s| {
+            for inverse in [false, true, false, true] {
+                s.spawn(move || {
+                    let n = 1 << 15;
+                    let row = powers::<P3>(n, inverse);
+                    let r = pow_mod(ROOT, (P3 - 1) / n as u64, P3);
+                    let base = if inverse { pow_mod(r, P3 - 2, P3) } else { r };
+                    for j in [0, 1, 37, n / 2 - 1] {
+                        assert_eq!(u64::from(row[j]), pow_mod(base, j as u64, P3));
+                    }
+                });
+            }
+        });
+    }
 
     fn check<const P: u64>() {
         for n in [4, 8, 16, 64, 256, 16384, 65536] {
