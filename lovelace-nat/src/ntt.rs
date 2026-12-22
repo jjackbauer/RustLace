@@ -281,9 +281,6 @@ const PARALLEL_NTT_LENGTH: usize = 8192;
 /// Transform length from which the two forward transforms run on separate workers.
 const PARALLEL_PAIR_LENGTH: usize = 8192;
 
-/// Butterfly block size from which a stage is split across workers.
-const PARALLEL_BUTTERFLY_MIN: usize = 1 << 20;
-
 /// One prime's contribution: forward transform, pointwise product, inverse transform.
 fn convolve_mod(
     a: &[u32],
@@ -292,39 +289,39 @@ fn convolve_mod(
     prime: u64,
     slot: Option<&OnceLock<Vec<u64>>>,
 ) -> Vec<u64> {
-    let forward = |digits: &[u32]| {
+    let forward = |digits: &[u32], lanes| {
         debug_assert!(!digits.is_empty());
         let mut v = vec![0; transform_len];
         for (word, &digit) in v.iter_mut().zip(digits) {
             *word = u64::from(digit) % prime;
         }
-        ntt(&mut v, prime, false);
+        ntt(&mut v, prime, false, lanes);
         v
     };
     // The first call may transform both operands in parallel. A hit
     // needs only the changing operand and never clones the saved vector.
     let mut left = if let Some(saved) = slot.and_then(OnceLock::get) {
-        let mut x = forward(a);
+        let mut x = forward(a, 3);
         pointwise(&mut x, saved, prime);
         x
     } else {
         let right = || match slot {
-            Some(s) => std::borrow::Cow::Borrowed(s.get_or_init(|| forward(b)).as_slice()),
-            None => std::borrow::Cow::Owned(forward(b)),
+            Some(s) => std::borrow::Cow::Borrowed(s.get_or_init(|| forward(b, 6)).as_slice()),
+            None => std::borrow::Cow::Owned(forward(b, 6)),
         };
         let (mut x, y) = if transform_len >= PARALLEL_PAIR_LENGTH && crate::thread_budget() > 1 {
             std::thread::scope(|scope| {
-                let handle = scope.spawn(|| forward(a));
+                let handle = scope.spawn(|| forward(a, 6));
                 let y = right();
                 (handle.join().expect("worker"), y)
             })
         } else {
-            (forward(a), right())
+            (forward(a, 6), right())
         };
         pointwise(&mut x, &y, prime);
         x
     };
-    ntt(&mut left, prime, true);
+    ntt(&mut left, prime, true, 3);
     left
 }
 
@@ -335,81 +332,8 @@ fn pointwise(a: &mut [u64], b: &[u64], prime: u64) {
     }
 }
 
-/// In-place iterative radix-2 number-theoretic transform.
-///
-/// The length must be a power of two dividing prime - 1. The forward transform uses
-/// ROOT^((prime - 1) / len) as the primitive len-th root; the inverse uses its reciprocal
-/// and scales by len^-1.
-fn ntt(values: &mut [u64], prime: u64, inverse: bool) {
-    let n = values.len();
-    let mut j = 0usize;
-    for i in 1..n {
-        let mut bit = n >> 1;
-        while j & bit != 0 {
-            j ^= bit;
-            bit >>= 1;
-        }
-        j |= bit;
-        if i < j {
-            values.swap(i, j);
-        }
-    }
-    let mut len = 2usize;
-    while len <= n {
-        let mut root = pow_mod(ROOT, (prime - 1) / len as u64, prime);
-        if inverse {
-            root = pow_mod(root, prime - 2, prime);
-        }
-        let half = len / 2;
-        // Blocks within a stage are independent, so a wide stage can be split across workers.
-        let workers = if len <= PARALLEL_BUTTERFLY_MIN {
-            1
-        } else {
-            crate::thread_budget().min(n / len).max(1)
-        };
-        if workers > 1 {
-            let block_count = n / len;
-            let per_worker = block_count.div_ceil(workers);
-            let mut chunks: Vec<&mut [u64]> = values.chunks_mut(len).collect();
-            std::thread::scope(|scope| {
-                for group in chunks.chunks_mut(per_worker) {
-                    let root = root;
-                    scope.spawn(move || {
-                        for block in group.iter_mut() {
-                            let mut twist = 1u64;
-                            for index in 0..half {
-                                let even = block[index];
-                                let odd = mul_mod(block[index + half], twist, prime);
-                                block[index] = add_mod(even, odd, prime);
-                                block[index + half] = sub_mod(even, odd, prime);
-                                twist = mul_mod(twist, root, prime);
-                            }
-                        }
-                    });
-                }
-            });
-        }
-        let mut block = 0usize;
-        while workers == 1 && block < n {
-            let mut twist = 1u64;
-            for index in 0..half {
-                let even = values[block + index];
-                let odd = mul_mod(values[block + index + half], twist, prime);
-                values[block + index] = add_mod(even, odd, prime);
-                values[block + index + half] = sub_mod(even, odd, prime);
-                twist = mul_mod(twist, root, prime);
-            }
-            block += len;
-        }
-        len <<= 1;
-    }
-    if inverse {
-        let n_inverse = pow_mod(n as u64, prime - 2, prime);
-        for value in values.iter_mut() {
-            *value = mul_mod(*value, n_inverse, prime);
-        }
-    }
-}
+mod partition;
+use partition::ntt;
 
 /// Precomputed Garner constants for the three-prime CRT.
 struct Crt {

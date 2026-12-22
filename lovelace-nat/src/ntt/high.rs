@@ -36,7 +36,7 @@ fn transform(a: &[u32], points: usize, prime: u64) -> Vec<u64> {
     for (slot, &digit) in v.iter_mut().zip(a) {
         *slot = u64::from(digit) % prime;
     }
-    ntt(&mut v, prime, false);
+    ntt(&mut v, prime, false, 6);
     v
 }
 
@@ -64,7 +64,7 @@ fn split_product(x: &[u32], cut: usize, fixed: &Pair, prime: u64) -> Pair {
                 high[i] = mul_mod(high[i], vh[i], prime);
             }
             tx.send(mixed).expect("cross receiver");
-            ntt(&mut high, prime, true);
+            ntt(&mut high, prime, true, 6);
             high
         });
         let mut cross = transform(lo, points, prime);
@@ -73,7 +73,7 @@ fn split_product(x: &[u32], cut: usize, fixed: &Pair, prime: u64) -> Pair {
         for (word, other) in cross.iter_mut().zip(mixed) {
             *word = add_mod(*word, other, prime);
         }
-        ntt(&mut cross, prime, true);
+        ntt(&mut cross, prime, true, 6);
         (cross, worker.join().expect("high worker"))
     })
 }
@@ -128,8 +128,8 @@ impl HighProduct {
                 );
                 high[i] = mul_mod(high[i], vh[i], prime);
             }
-            ntt(&mut cross, prime, true);
-            ntt(&mut high, prime, true);
+            ntt(&mut cross, prime, true, 6);
+            ntt(&mut high, prime, true, 6);
             (cross, high)
         });
         let [a, b, c] = residues;
