@@ -5,7 +5,7 @@ use super::{
 };
 use std::sync::OnceLock;
 
-type Pair = (Vec<u64>, Vec<u64>);
+pub(super) type Pair = (Vec<u64>, Vec<u64>);
 
 // Smaller transforms were sensitive to thread launch cost. See docs/parallel-high.md.
 const SPLIT_POINTS: usize = 1 << 15;
@@ -31,7 +31,7 @@ fn three<T: Send>(points: usize, f: impl Fn(usize, u64) -> T + Sync) -> [T; 3] {
     }
 }
 
-fn transform(a: &[u32], points: usize, prime: u64) -> Vec<u64> {
+pub(super) fn transform(a: &[u32], points: usize, prime: u64) -> Vec<u64> {
     super::pruned::forward(a, points, prime, 6)
 }
 
@@ -95,9 +95,11 @@ impl HighProduct {
         let cut = (width - 1) / 2;
         let high_digits = 2 * (width - cut);
         let points = (2 * high_digits - 1).next_power_of_two();
-        // Bound the *sum* of two convolutions before CRT reconstruction.
+        // Each retained coefficient is a subset of a full product diagonal.
         // Use a fixed size for every input sharing this reciprocal.
-        let terms = 2 * high_digits as u128;
+        let terms = 2 * width as u128;
+        let end = 4 * width - 2 * cut - 1;
+        let combined = end <= points;
         if points > 1 << MAX_TRANSFORM_LOG2
             || terms * MAX_DIGIT * MAX_DIGIT >= CRT_RANGE
             || 2 * (x.len() + v.len()) - 3 <= points
@@ -106,10 +108,28 @@ impl HighProduct {
         }
         let fixed = self.0.get_or_init(|| {
             let digits = to_digits(v);
-            Box::new(three(points, |_, p| forward(&digits, cut, points, p)))
+            Box::new(three(points, |_, p| {
+                if combined {
+                    (
+                        transform(&digits, points, p),
+                        transform(&digits[2 * cut..], points, p),
+                    )
+                } else {
+                    forward(&digits, cut, points, p)
+                }
+            }))
         });
         let digits = to_digits(x);
-        let residues = three(points, |index, prime| {
+        let mut residues = three(points, |index, prime| {
+            if combined {
+                return super::window::fused(
+                    &digits,
+                    cut,
+                    &fixed[index],
+                    prime,
+                    points >= SPLIT_POINTS && crate::thread_budget() >= 6,
+                );
+            }
             if points >= SPLIT_POINTS && crate::thread_budget() >= 6 {
                 return split_product(&digits, cut, &fixed[index], prime);
             }
@@ -127,7 +147,15 @@ impl HighProduct {
             ntt(&mut high, prime, true, 6);
             (cross, high)
         });
+        if let Some(result) = super::window::recover(&mut residues, width, cut, combined) {
+            return Some(result);
+        }
+        // Ambiguous incoming carry. The unmodified residues still allow full packing.
         let [a, b, c] = residues;
+        if combined {
+            let full = crt_pack(&a.0, &b.0, &c.0, end);
+            return Some(full.get(width - cut..).unwrap_or_default().to_vec());
+        }
         let mut combined = crt_pack(&a.0, &b.0, &c.0, 2 * width - 1);
         let high = crt_pack(&a.1, &b.1, &c.1, 2 * high_digits - 1);
         add_shifted(&mut combined, &high, cut);

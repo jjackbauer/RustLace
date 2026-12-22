@@ -342,6 +342,7 @@ fn pointwise(a: &mut [u64], b: &[u64], prime: u64) {
 mod partition;
 mod pruned;
 mod truncated;
+mod window;
 use partition::ntt;
 
 /// Precomputed Garner constants for the three-prime CRT.
