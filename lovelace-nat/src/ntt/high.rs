@@ -7,6 +7,9 @@ use std::sync::OnceLock;
 
 type Pair = (Vec<u64>, Vec<u64>);
 
+// Smaller transforms were sensitive to thread launch cost. See docs/parallel-high.md.
+const SPLIT_POINTS: usize = 1 << 15;
+
 /// Owned only by a single prepared divisor, whose reciprocal and shift are immutable.
 #[derive(Default)]
 pub(crate) struct HighProduct(OnceLock<Box<[Pair; 3]>>);
@@ -28,17 +31,51 @@ fn three<T: Send>(points: usize, f: impl Fn(usize, u64) -> T + Sync) -> [T; 3] {
     }
 }
 
+fn transform(a: &[u32], points: usize, prime: u64) -> Vec<u64> {
+    let mut v = vec![0; points];
+    for (slot, &digit) in v.iter_mut().zip(a) {
+        *slot = u64::from(digit) % prime;
+    }
+    ntt(&mut v, prime, false);
+    v
+}
+
 fn forward(x: &[u32], cut: usize, points: usize, prime: u64) -> Pair {
-    let transform = |a: &[u32]| {
-        let mut v = vec![0; points];
-        for (slot, &digit) in v.iter_mut().zip(a) {
-            *slot = u64::from(digit) % prime;
-        }
-        ntt(&mut v, prime, false);
-        v
-    };
     let (low, high) = x.split_at(2 * cut);
-    (transform(low), transform(high))
+    (
+        transform(low, points, prime),
+        transform(high, points, prime),
+    )
+}
+
+// See ParallelHigh.lean. The high worker sends Xh*Vl once, then runs
+// its inverse independently. Neither lane borrows the other's output.
+fn split_product(x: &[u32], cut: usize, fixed: &Pair, prime: u64) -> Pair {
+    let (vl, vh) = fixed;
+    let points = vl.len();
+    let (lo, hi) = x.split_at(2 * cut);
+    std::thread::scope(|s| {
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        let worker = s.spawn(move || {
+            let mut high = transform(hi, points, prime);
+            let mut mixed = Vec::with_capacity(points);
+            for i in 0..points {
+                mixed.push(mul_mod(high[i], vl[i], prime));
+                high[i] = mul_mod(high[i], vh[i], prime);
+            }
+            tx.send(mixed).expect("cross receiver");
+            ntt(&mut high, prime, true);
+            high
+        });
+        let mut cross = transform(lo, points, prime);
+        super::pointwise(&mut cross, vh, prime);
+        let mixed = rx.recv().expect("high worker");
+        for (word, other) in cross.iter_mut().zip(mixed) {
+            *word = add_mod(*word, other, prime);
+        }
+        ntt(&mut cross, prime, true);
+        (cross, worker.join().expect("high worker"))
+    })
 }
 
 impl HighProduct {
@@ -78,6 +115,9 @@ impl HighProduct {
         });
         let digits = to_digits(x);
         let residues = three(points, |index, prime| {
+            if points >= SPLIT_POINTS && crate::thread_budget() >= 6 {
+                return split_product(&digits, cut, &fixed[index], prime);
+            }
             let (vl, vh) = &fixed[index];
             let (mut cross, mut high) = forward(&digits, cut, points, prime);
             for i in 0..points {
@@ -140,6 +180,45 @@ mod tests {
                         );
                     }
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn split_keeps_cross_when_high_product_vanishes() {
+        // A unit low multiplier and zero high multiplier make the
+        // cross output exactly the high input, even with a zero high product.
+        let mut x = vec![u32::MAX; 4096];
+        x[2048] = 0;
+        for p in [P1, P2, P3] {
+            let fixed = (vec![1; 8192], vec![0; 8192]);
+            let (cross, high) = split_product(&x, 1024, &fixed, p);
+            assert!(high.iter().all(|&v| v == 0));
+            let mut expected: Vec<_> = x[2048..].iter().map(|&v| u64::from(v) % p).collect();
+            expected.resize(8192, 0);
+            assert_eq!(cross, expected);
+        }
+    }
+
+    #[test]
+    fn wide_division_recovers_canonical_outputs_after_reuse() {
+        use crate::PreparedDivisor;
+        if crate::ntt_threshold() > 9000 {
+            return;
+        }
+        let d = Nat::from_limbs(vec![u64::MAX - 18; 9000]);
+        let q = Nat::from_limbs(vec![u64::MAX - 12; 9000]);
+        let plan = PreparedDivisor::new(&d, 18000).unwrap();
+        let product = q.mul(&d);
+        for r in [Nat::zero(), d.sub(&Nat::from_u64(1)).unwrap()] {
+            let n = product.add(&r);
+            let (actual, rem) = plan.div_rem(&n);
+            assert_eq!((&actual, &rem), (&q, &r));
+            assert_eq!(actual.mul(&d).add(&rem), n);
+            assert!(rem < d);
+            assert_eq!(rem.to_limbs().is_empty(), r.is_zero());
+            for value in [actual, rem] {
+                assert_ne!(value.to_limbs().last(), Some(&0));
             }
         }
     }
